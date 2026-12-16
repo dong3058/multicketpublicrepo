@@ -26,7 +26,7 @@
 - **Language / Framework**: Java 21, Spring Boot 3.4, Spring Security, Spring Data JPA, QueryDSL, Spring Batch, Spring Statemachine
 - **Database**: PostgreSQL (Supabase), Liquibase
 - **Cache / Lock / Search**: Redis Stack, Redisson, RediSearch, Caffeine
-- **Messaging**: RabbitMQ, Debezium Embedded (CDC)
+- **Messaging**: RabbitMQ, Outbox(Polling Publisher), Debezium Embedded (CDC, 현재 비활성)
 - **Storage**: Cloudflare R2 (S3 호환)
 - **External**: PortOne, Firebase Cloud Messaging, KOPIS Open API, Slack API
 - **Resilience**: Resilience4j Circuit Breaker
@@ -55,17 +55,25 @@ domain, infra ──▶ common
 
 도메인은 포트로 외부 의존을 추상화하고, 실제 연동은 `infra`의 어댑터가 담당합니다.
 
-### 이벤트 처리 — CDC 기반 Outbox 패턴
+### 이벤트 처리 — Outbox 패턴 (현재 Polling Publisher 적용)
 
 ```
 Service (@Transactional)
-   └─▶ outbox 테이블 INSERT
-          └─▶ PostgreSQL WAL (logical replication)
-                 └─▶ Debezium Embedded
-                        └─▶ RabbitMQ ─▶ Consumer (알림·FCM·Slack 등)
+   └─▶ outbox_event 테이블 INSERT (비즈니스 변경과 같은 트랜잭션)
+          └─▶ OutboxPollingScheduler (30초 주기)
+                 ├─ published_at IS NULL 인 row를 최대 200건 조회
+                 ├─ RabbitMQ 발행 (biz-id · event-type 헤더 포함)
+                 └─ published_at 기록
+                        └─▶ Consumer (알림·FCM·Slack 등) ─ inbox_event로 중복 실행 방지
 ```
 
-비즈니스 트랜잭션과 메시지 발행을 분리하기 위해 Outbox 테이블에 이벤트를 기록하고, Debezium이 WAL을 읽어 RabbitMQ로 전달합니다. 트랜잭션 안에서 외부 API를 직접 호출하지 않도록 경계를 정리했습니다. 자세한 흐름은 [`docs/OUTBOX_CDC_FLOW_DEV.md`](docs/OUTBOX_CDC_FLOW_DEV.md)에 있습니다.
+비즈니스 트랜잭션과 메시지 발행을 분리하기 위해 이벤트를 먼저 `outbox_event` 테이블에 기록하고, 별도 스케줄러가 이를 RabbitMQ로 전달합니다. 트랜잭션 안에서 외부 API를 직접 호출하지 않도록 경계를 정리했습니다.
+
+- **현재 방식 — Polling Publisher**: `OutboxPollingScheduler`가 30초마다 미발행 row를 조회해 발행하고 `published_at`을 채웁니다. Spring Batch Job 없이 `@Transactional` 메서드 하나로 처리해, 짧은 주기로 실행해도 배치 메타데이터가 쌓이지 않게 했습니다.
+- **전달 보장**: 발행 중 실패하면 트랜잭션이 롤백되어 다음 주기에 다시 발행합니다(at-least-once). 소비 측은 `inbox_event`로 같은 이벤트가 두 번 처리되지 않게 막고, 처리에 실패하거나 처리 도중 멈춘 이벤트는 매일 배치가 `FAILED`로 정리해 관리자 목록에 올립니다.
+- **이전 방식 — CDC**: PostgreSQL WAL(logical replication)을 Debezium Embedded로 읽어 커밋 즉시 발행하는 `OutboxCdcEngine`을 구현해 운영했습니다. 지금은 비활성화돼 있지만 코드와 설정을 남겨 두어 다시 전환할 수 있습니다. 발행 측(`OutboxEventPublisher`)과 소비 측, 메시지 형식은 두 방식이 같습니다.
+
+자세한 흐름은 [`docs/OUTBOX_CDC_FLOW_DEV.md`](docs/OUTBOX_CDC_FLOW_DEV.md)에 있습니다.
 
 ### 인프라
 
@@ -116,17 +124,3 @@ Service (@Transactional)
 - 파일 업로드: [`S3_UPLOAD_FLOW_DEV.md`](docs/S3_UPLOAD_FLOW_DEV.md)
 
 클라이언트에 영향을 주는 API 변경 사항은 [`CHANGELOG.md`](CHANGELOG.md)에 기록합니다.
-
-<br>
-
-## 실행 방법
-
-```bash
-# 빌드 (Java 21 필요)
-./gradlew build
-
-# 로컬 실행 (환경변수 설정 필요)
-./gradlew :app:bootRun --args='--spring.profiles.active=dev'
-```
-
-DB·OAuth·PortOne·FCM·R2 등의 접속 정보는 `app/src/main/resources/application-dev.yaml`에서 환경변수(`${...}`)로 주입받습니다.
