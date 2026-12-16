@@ -1,1 +1,132 @@
-26/7/13 추가한걸로 본인인증이 안된케이스에 jwtfilter레벨ㅇ서 캐치해서(특정 경로는 제외) response를 429에러로 인증을진행하도록 클라이언트에게 전달하는 기능추가.
+# mulTicket Backend
+
+공연 예매·결제 플랫폼 **mulTicket**의 백엔드 서버입니다. Google Play와 App Store에 출시되어 운영 중인 서비스의 실제 코드입니다.
+
+> 이 레포는 비공개 조직 레포(`MulTicketOrganization/backendRepository`)의 `dev` 브랜치 스냅샷을 공개용으로 옮긴 것입니다. 민감한 설정값은 모두 환경변수로 주입되며 레포에 포함되어 있지 않습니다.
+
+<br>
+
+## 주요 기능
+
+| 영역 | 내용 |
+| --- | --- |
+| 공연 | 공연 등록·수정(v1/v2), 시즌·회차·티켓 종류·할인 관리, 오픈런 공연, 연극제·축제 묶음 |
+| 예매·결제 | 좌석/티켓 예매, PortOne V2 결제(KG이니시스), 결제 취소·환불, 웹훅 처리 |
+| 정산 | 회차 종료 후 정산 생성, 지급요청·재시도·결과 정정, Spring Batch 기반 정산 배치 |
+| 회원 | 소셜 로그인(Google · Kakao · Apple), JWT 인증, 본인인증, 회원 상태 관리 |
+| 검색 | 한글 자동완성(Redis Stack · RediSearch), 부분일치 검색(pg_bigm GIN 인덱스) |
+| 알림 | FCM 푸시 알림, 알림 이력·읽음 처리, 공연 공지 |
+| 외부 연동 | KOPIS 공연 데이터 수집·전송, 공휴일 API, Ticketmaster 해외 공연 |
+| 운영 | 관리자 기능(배너·공지·신고·문의·차단), 점검 모드, 앱 버전 관리, 공연 공유 카드 |
+
+<br>
+
+## 기술 스택
+
+- **Language / Framework**: Java 21, Spring Boot 3.4, Spring Security, Spring Data JPA, QueryDSL, Spring Batch, Spring Statemachine
+- **Database**: PostgreSQL (Supabase), Liquibase
+- **Cache / Lock / Search**: Redis Stack, Redisson, RediSearch, Caffeine
+- **Messaging**: RabbitMQ, Debezium Embedded (CDC)
+- **Storage**: Cloudflare R2 (S3 호환)
+- **External**: PortOne, Firebase Cloud Messaging, KOPIS Open API, Slack API
+- **Resilience**: Resilience4j Circuit Breaker
+- **Monitoring**: Prometheus, Grafana, Sentry, Spring Actuator
+- **Infra / CI·CD**: OCI (Oracle Linux), Docker Compose, Nginx, GitHub Actions
+- **Test**: JUnit 5, k6 (부하 테스트)
+
+<br>
+
+## 아키텍처
+
+### 멀티 모듈 구조
+
+```
+app ──▶ domain, infra
+infra ──▶ domain
+domain, infra ──▶ common
+```
+
+| 모듈 | 역할 |
+| --- | --- |
+| `common` | 공통 예외, 암호화·JWT 유틸, Jackson 설정 |
+| `domain` | 엔티티, 도메인 서비스, 포트(인터페이스), 상태 머신 |
+| `infra` | 포트 구현체 — 결제·FCM·메일·R2·KOPIS 클라이언트, CDC, 보안 필터 |
+| `app` | 컨트롤러, 배치 Job, 스케줄러, 애플리케이션 진입점 |
+
+도메인은 포트로 외부 의존을 추상화하고, 실제 연동은 `infra`의 어댑터가 담당합니다.
+
+### 이벤트 처리 — CDC 기반 Outbox 패턴
+
+```
+Service (@Transactional)
+   └─▶ outbox 테이블 INSERT
+          └─▶ PostgreSQL WAL (logical replication)
+                 └─▶ Debezium Embedded
+                        └─▶ RabbitMQ ─▶ Consumer (알림·FCM·Slack 등)
+```
+
+비즈니스 트랜잭션과 메시지 발행을 분리하기 위해 Outbox 테이블에 이벤트를 기록하고, Debezium이 WAL을 읽어 RabbitMQ로 전달합니다. 트랜잭션 안에서 외부 API를 직접 호출하지 않도록 경계를 정리했습니다. 자세한 흐름은 [`docs/OUTBOX_CDC_FLOW_DEV.md`](docs/OUTBOX_CDC_FLOW_DEV.md)에 있습니다.
+
+### 인프라
+
+- 운영 서버: OCI 인스턴스 + Docker Compose (`app`, `redis`, `rabbitmq`, `prometheus`, `grafana`, `redis-exporter`)
+- DB: Supabase PostgreSQL, `sslmode=verify-full`로 인증서 검증
+- 파일 스토리지: Cloudflare R2, presigned URL 업로드 후 서버 측 비동기 검증
+- 비용을 최소화하는 방향으로 구성
+
+<br>
+
+## 주요 구현 포인트
+
+- **동시성 제어**: Redisson 분산 락(WatchDog)으로 티켓 재고 동시 차감 방지, Redis 지연 큐로 미결제 예약 자동 만료
+- **결제 안정성**: PortOne 웹훅 멱등 처리, Svix 서명 검증, 웹훅 순서 역전 감지 시 Outbox 경유 관리자 Slack 알림
+- **상태 관리**: 주문·회원·문의 상태를 Spring Statemachine 기반 FSM으로 관리
+- **개인정보 보호**: `AttributeConverter` 기반 AES-256 컬럼 암호화, HMAC-SHA256 해시 인덱스로 암호화된 값 검색
+- **배치**: 장르별 파티셔닝을 적용한 KOPIS 수집 배치, 파티셔닝 기반 정산 배치
+- **성능**: k6 단계별 부하 테스트(비회원 조회 → 회원 조회 → 구매)로 병목 API 탐지 후 쿼리·커넥션 풀 튜닝
+- **장애 대응**: Resilience4j 서킷 브레이커, Prometheus·Grafana 알림 → Slack 연동, Sentry 에러 추적
+
+<br>
+
+## 디렉터리 구성
+
+```
+.
+├── common/ domain/ infra/ app/   # 멀티 모듈 소스
+├── docs/                         # 기능별 설계·흐름 문서
+├── k6/                           # 부하 테스트 시나리오
+├── grafana/  prometheus.yml      # 모니터링 설정
+├── ci-loop/  sentry-loop/        # CI 실패·Sentry 에러 웹훅 → 에이전트 자동 수정 실험
+├── .github/workflows/            # 테스트·dev 배포·운영 배포·DB 백업
+├── docker-compose.yml
+└── Dockerfile
+```
+
+<br>
+
+## 문서
+
+기능별 흐름과 설계 결정은 [`docs/`](docs)에 정리되어 있습니다.
+
+- 결제·예매: [`TICKET_PURCHASE_FLOW_DEV.md`](docs/TICKET_PURCHASE_FLOW_DEV.md), [`ORDER_STATUS_FSM.md`](docs/ORDER_STATUS_FSM.md)
+- 정산: [`SETTLEMENT_FLOW.md`](docs/SETTLEMENT_FLOW.md)
+- 이벤트: [`OUTBOX_CDC_FLOW_DEV.md`](docs/OUTBOX_CDC_FLOW_DEV.md)
+- 인증: [`LOGIN_FLOW_DEV.md`](docs/LOGIN_FLOW_DEV.md), [`MEMBER_STATUS_FSM.md`](docs/MEMBER_STATUS_FSM.md)
+- 검색: [`PERFORMANCE_SEARCH_FLOW.md`](docs/PERFORMANCE_SEARCH_FLOW.md)
+- 파일 업로드: [`S3_UPLOAD_FLOW_DEV.md`](docs/S3_UPLOAD_FLOW_DEV.md)
+
+클라이언트에 영향을 주는 API 변경 사항은 [`CHANGELOG.md`](CHANGELOG.md)에 기록합니다.
+
+<br>
+
+## 실행 방법
+
+```bash
+# 빌드 (Java 21 필요)
+./gradlew build
+
+# 로컬 실행 (환경변수 설정 필요)
+./gradlew :app:bootRun --args='--spring.profiles.active=dev'
+```
+
+DB·OAuth·PortOne·FCM·R2 등의 접속 정보는 `app/src/main/resources/application-dev.yaml`에서 환경변수(`${...}`)로 주입받습니다.
