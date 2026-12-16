@@ -14,7 +14,7 @@
 | 예매·결제 | 좌석/티켓 예매, PortOne V2 결제(KG이니시스), 결제 취소·환불, 웹훅 처리 |
 | 정산 | 회차 종료 후 정산 생성, 지급요청·재시도·결과 정정, Spring Batch 기반 정산 배치 |
 | 회원 | 소셜 로그인(Google · Kakao · Apple), JWT 인증, 본인인증, 회원 상태 관리 |
-| 검색 | 한글 자동완성(Redis Stack · RediSearch), 부분일치 검색(pg_bigm GIN 인덱스) |
+| 검색 | 한글 자동완성(Redis Stack · RediSearch), 부분일치 검색(pg_trgm GIN 인덱스) |
 | 알림 | FCM 푸시 알림, 알림 이력·읽음 처리, 공연 공지 |
 | 외부 연동 | KOPIS 공연 데이터 수집·전송, 공휴일 API, Ticketmaster 해외 공연 |
 | 운영 | 관리자 기능(배너·공지·신고·문의·차단), 점검 모드, 앱 버전 관리, 공연 공유 카드 |
