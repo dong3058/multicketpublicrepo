@@ -1,0 +1,250 @@
+version: '3.9'
+services:
+  app:
+    # dev(amd64)/prod(arm64)가 서로 다른 아키텍처라 이미지 태그도 분리했다(DOCKER_IMAGE_TAG) —
+    # dev 서버는 .env에 값이 없으면 기존처럼 latest를 쓰고, prod 서버는 .env에 DOCKER_IMAGE_TAG=prod를
+    # 설정해 자기 아키텍처(arm64)로만 빌드된 이미지를 받는다. 매 push마다 안 쓰는 아키텍처까지
+    # QEMU로 같이 빌드하느라 느려지던 문제를 없앤다.
+    image: ${DOCKER_USERNAME}/${DOCKER_IMAGE_NAME}:${DOCKER_IMAGE_TAG:-latest} # 사용할 이미지 이름
+    build:
+      context: . # Dockerfile이 위치한 디렉토리
+      dockerfile: Dockerfile # 빌드에 사용할 Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 1400m # -Xmx768m 힙 + 메타스페이스 등 네이티브 오버헤드 포함 상한(4GB 서버 예산 기준)
+    volumes:
+      # 상대경로(./) — docker-compose.yml이 있는 디렉토리 기준으로 해석된다.
+      # dev(root: /root/mulTicket)와 prod(OCI opc: /home/opc/mulTicket) 모두에서 동작.
+      - ./prod-ca-2021.crt:/prod-ca-2021.crt:ro
+      - ${FIREBASE_TOKEN_SERVER_PATH}:${FIREBASE_TOKEN_PATH}:ro
+      # outbox CDC(OutboxCdcEngine) 오프셋 파일 — rabbitmq_data와 동일하게 named volume으로
+      # 영속화한다. down/up(단순 재시작)에도 유지되므로 재배포 시 CDC가 처음부터 다시 읽지 않는다.
+      - debezium_offset_data:/app/debezium-offsets
+    environment:
+      TZ: Asia/Seoul
+      MQ_USERNAME: ${MQ_USERNAME}
+      MQ_PASSWORD: ${MQ_PASSWORD}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      DATABASE_URL: ${DATABASE_URL}
+      DATABASE_USERNAME: ${DATABASE_USERNAME}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+      # 부하 테스트(k6)에서 커넥션 풀 크기·대기 시간을 이미지 재빌드 없이 바꿔 보기 위한 값 —
+      # 서버 .env에서 HIKARI_MAX_POOL / HIKARI_CONN_TIMEOUT을 바꾸고 `docker compose up -d app`만 하면 된다.
+      # 생략 시 기본값은 Hikari 기본값(최대 10개, 대기 30초)과 같아 배포만으로는 동작이 바뀌지 않는다.
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${HIKARI_MAX_POOL:-10}
+      SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: ${HIKARI_CONN_TIMEOUT:-30000}
+      # 톰캣 스레드 메트릭(tomcat_threads_busy_threads 등)은 이 값을 켜야 노출된다.
+      SERVER_TOMCAT_MBEANREGISTRY_ENABLED: "true"
+      LIQUIBASE_DATABASE_URL: ${LIQUIBASE_DATABASE_URL} # 마이그레이션용 direct connection(풀러 아님)
+      LIQUIBASE_DATABASE_USERNAME: ${LIQUIBASE_DATABASE_USERNAME}
+      LIQUIBASE_DATABASE_PASSWORD: ${LIQUIBASE_DATABASE_PASSWORD}
+      LIQUIBASE_CONTEXTS: ${LIQUIBASE_CONTEXTS:-default} # dev 서버에서 KOPIS 테스트 데이터(106)를 넣을 때만 default,kopis-test
+      MAIL_USERNAME: ${MAIL_USERNAME}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      OAUTH2_REDIRECT_URL: ${OAUTH2_REDIRECT_URL}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # WebConfig CORS 허용 출처 — 콤마 구분. dev/prod .env에 실제 프론트 도메인으로 채워야 하며,
+      # .env에 아직 없으면(KOPIS_SCHEDULE_CRON과 동일 패턴) 로컬 기본값으로 떨어져 기존 동작을 유지한다.
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,https://localhost:5173}
+      NAVER_CLIENT_ID: ${NAVER_CLIENT_ID}
+      NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      # 앱 SDK 방식(requestServerAuthCode)의 serverAuthCode 교환도 이 값(Web application 타입 client)을
+      # 그대로 재사용한다(GoogleTokenExchangeClient) — 별도 환경변수 없음. aud 재검증도 별도로 두지
+      # 않았다(서버가 직접 code↔token 교환을 하므로 남의 앱용 토큰이 섞일 수 없음 — 애플과의 차이는
+      # application-dev.yaml 주석 참고).
+      KAKAO_CLIENT_ID: ${KAKAO_CLIENT_ID}
+      KAKAO_CLIENT_SECRET: ${KAKAO_CLIENT_SECRET}
+      KAKAO_ADMIN_KEY: ${KAKAO_ADMIN_KEY} # 회원 탈퇴 시 unlink 강제 처리용(MemberOAuthUnlinkService)
+      # 애플 로그인(Sign in with Apple) — Apple Developer 콘솔에서 키 발급 후 채워야 하는 값들.
+      # 값이 비어있으면 애플 브라우저 리다이렉트 로그인 시 AppleClientSecretGenerator가 예외를 던진다.
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID}
+      APPLE_SERVICE_ID: ${APPLE_SERVICE_ID} # 서버 리다이렉트(spring oauth2 client)용 Services ID
+      APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID}   # 클라이언트 SDK(iOS 앱)용 Bundle ID
+      APPLE_KEY_ID: ${APPLE_KEY_ID}
+      APPLE_PRIVATE_KEY: ${APPLE_PRIVATE_KEY} # .p8 파일 내용 전체(PEM) — 개행 없이 한 줄 문자열로 주입
+      APPLE_ALLOWED_AUDIENCES: ${APPLE_ALLOWED_AUDIENCES} # id_token aud 검증 허용 목록(Service ID,Bundle ID), 콤마 구분
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      KOPIS_API_KEY: ${KOPIS_API_KEY}
+      # KopisScheduler/TicketmasterScheduler가 공유하는 cron — .env에서 생략하면 기존과 동일한
+      # 00시에 돈다. .env의 값이 비어있는 경우까지 대비해 ${VAR}가 아니라 ${VAR:-default}를 써서
+      # (DOCKER_IMAGE_TAG와 동일한 패턴) 빈 문자열이 그대로 컨테이너로 넘어가 cron 파싱 에러가
+      # 나지 않도록 한다.
+      KOPIS_SCHEDULE_CRON: ${KOPIS_SCHEDULE_CRON:-0 0 0 * * *}
+      # kopisrest(KOPIS로 결제/집계 데이터 송신) — 위 KOPIS_API_KEY(공연정보 수신 OpenAPI)와 별개 연동
+      KOPISREST_BASE_URL: ${KOPISREST_BASE_URL:-http://180.210.79.29:9999} # 개발 9999, 운영 9000
+      KOPISREST_ACCESS_KEY: ${KOPISREST_ACCESS_KEY}   # 44자리 accessKey(개발/운영 키가 다름)
+      KOPISREST_BSNM_CODE: ${KOPISREST_BSNM_CODE}     # 전송기관 코드
+      KOPISREST_BSNM_NAME: ${KOPISREST_BSNM_NAME}     # 전송기관명
+      KOPISREST_SCHEDULE_ENABLED: ${KOPISREST_SCHEDULE_ENABLED:-true} # 일/월 전송 스케줄 켜기/끄기, dev 서버는 false
+      HOLIDAY_API_KEY: ${HOLIDAY_API_KEY}
+      SETTLEMENT_TEST_ENDPOINT_ENABLED: ${SETTLEMENT_TEST_ENDPOINT_ENABLED:-false} # 인증 없는 정산 지급요청 테스트 경로, 테스트할 때만 true(실제 이니시스 지급요청 발생)
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL} # R2 S3 호환 엔드포인트, 예) https://<accountid>.r2.cloudflarestorage.com
+      CDN_URL: ${CDN_URL}
+      BUCKET_NAME: ${BUCKET_NAME}
+      R2_WEBHOOK_SECRET: ${R2_WEBHOOK_SECRET} # R2WebhookController가 X-Webhook-Secret 헤더 검증에 사용
+      PORT_ONE_WEBHOOK: ${PORT_ONE_WEBHOOK}
+      PORT_ONE_PAYMENT_STORE_ID: ${PORT_ONE_PAYMENT_STORE_ID}
+      PORT_ONE_PAYMENT_SECRET_KEY: ${PORT_ONE_PAYMENT_SECRET_KEY}
+      PORT_ONE_IDENTITY_SECRET_KEY: ${PORT_ONE_IDENTITY_SECRET_KEY}
+      PORT_ONE_PLATFORM_STORE_ID: ${PORT_ONE_PLATFORM_STORE_ID}
+      PORT_ONE_PLATFORM_SECRET_KEY: ${PORT_ONE_PLATFORM_SECRET_KEY}
+      # KG이니시스 AML(가맹점/파트너 "정보등록") — 파트너 등록/수정/보관 전용, SDK 없이 HTTP로 호출
+      # 임시(task.md, "KG이니시스 API 임시 비활성화" 항목) — 이 API를 실제로 호출하는 엔드포인트를
+      # IniServiceAvailabilityGuard로 막아뒀고 application-dev.yaml의 iniAml.mid/apiKey도 빈 문자열
+      # 기본값을 허용하도록 바꿔서, 아래 MID/API KEY는 더 이상 설정하지 않아도 앱이 정상 기동한다.
+      INICIS_AML_BASE_URL: ${INICIS_AML_BASE_URL:-https://apiwi.inicis.com} # 이니시스 AML 운영 도메인 — .env에 없으면 기본값. ${VAR}만 쓰면 빈 문자열이 넘어가 yaml 기본값이 무시되고 "URI is not absolute"로 실패한다
+      INICIS_AML_MID: ${INICIS_AML_MID}           # MID(상점아이디)
+      INICIS_AML_API_KEY: ${INICIS_AML_API_KEY}   # X-API-KEY — 요청 헤더 + userHash 생성에 사용
+      DISCOVERY_API_KEY: ${DISCOVERY_API_KEY}
+      PHONE_ENCRYPTION_KEY: ${PHONE_ENCRYPTION_KEY}
+      ACCOUNT_ENCRYPTION_KEY: ${ACCOUNT_ENCRYPTION_KEY}
+      OAUTH_REFRESH_TOKEN_ENCRYPTION_KEY: ${OAUTH_REFRESH_TOKEN_ENCRYPTION_KEY} # member.provider_refresh_token AES-256 컬럼 암호화용
+      CI_PEPPER: ${CI_PEPPER}
+      SENTRY_DSN: ${SENTRY_DSN}
+      FIREBASE_TOKEN_SERVER_PATH: ${FIREBASE_TOKEN_SERVER_PATH}
+      FIREBASE_TOKEN_PATH: ${FIREBASE_TOKEN_PATH}
+      # outbox CDC(OutboxCdcEngine) 전용 direct connection — LIQUIBASE_DATABASE_URL과 같은 이유로
+      # 커넥션 풀러(DATABASE_URL)가 아니라 REPLICATION 권한이 있는 별도 계정/direct connection이
+      # 필요하다(로지컬 복제 프로토콜은 풀러를 통과하지 못한다). docs/OUTBOX_CDC_FLOW_DEV.md 참고.
+      #
+      # 임시(task.md, fix/cdcToDataPollingTemp 3번) — OutboxCdcEngine을 주석 처리한 동안은 아무도
+      # 읽지 않는다. 지우지 않고 주석 처리만 해뒀다 — CDC로 되돌릴 때 그대로 복원한다.
+      # CDC_ENABLED: ${CDC_ENABLED:-true}
+      # CDC_DATABASE_HOST: ${CDC_DATABASE_HOST}
+      # CDC_DATABASE_PORT: ${CDC_DATABASE_PORT:-5432}
+      # CDC_DATABASE_NAME: ${CDC_DATABASE_NAME}
+      # CDC_DATABASE_USERNAME: ${CDC_DATABASE_USERNAME}
+      # CDC_DATABASE_PASSWORD: ${CDC_DATABASE_PASSWORD}
+    networks:
+      - mulTicket-network
+    restart: always
+    depends_on:
+      - redis
+      - rabbitmq
+
+  redis:
+    image: redis/redis-stack-server:latest # RedisInsight(웹 GUI, 8001 포트) 없는 서버 전용 이미지
+    environment:
+      - REDIS_ARGS=--requirepass ${REDIS_PASSWORD}
+    mem_limit: 1g
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        # --maxmemory: 컨테이너 mem_limit(1g)보다 낮게 잡아 redis 프로세스 자체 오버헤드 여유를 둔다.
+        # --maxmemory-policy noeviction: 락/토큰 블랙리스트 등 만료 없는 키가 조용히 밀려나지 않도록
+        # 한도 초과 시 evict 대신 쓰기 실패(OOM 에러)로 명시적으로 드러나게 한다.
+        # 자동완성 인덱스(autoCompleteDataIdx)는 여기서 만들지 않는다 — 앱의 AutoCompleteIndexSuffixTrieUpgrader가 만든다.
+        exec redis-stack-server --requirepass ${REDIS_PASSWORD} --maxmemory 900mb --maxmemory-policy noeviction
+    networks:
+      - mulTicket-network
+    restart: always
+
+  #redis 프레메테우스 메트릭 수집을 위한 설정.
+  redis-exporter:
+    image: oliver006/redis_exporter:latest   # 운영에선 특정 버전 태그로 고정 권장
+    environment:
+      - REDIS_ADDR=redis://redis:6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+    mem_limit: 64m
+    depends_on:
+      - redis
+    networks:
+      - mulTicket-network
+    restart: always
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    # 노드 이름(rabbit@<호스트명>)을 고정한다 — RabbitMQ는 데이터를 /var/lib/rabbitmq/mnesia/rabbit@<호스트명>에
+    # 두는데, 호스트명을 지정하지 않으면 컨테이너 ID가 되어 컨테이너를 다시 만들 때마다 볼륨 안에서 새 폴더로
+    # 시작한다(큐에 남은 메시지 유실). 배포는 rabbitmq를 다시 만들지 않지만(deploy.yml·productdeploy.yml의
+    # --no-recreate), 서버에서 직접 재생성할 때도 같은 데이터를 이어 쓰게 한다. 이 값을 처음 적용해 재생성하는
+    # 한 번은 이전(컨테이너 ID) 노드의 메시지를 이어받지 못하므로 큐가 빈 상태에서 한다.
+    hostname: rabbitmq
+    ports:
+      - "127.0.0.1:15672:15672"  # Management UI (웹 대시보드)
+    environment:
+      RABBITMQ_DEFAULT_USER: ${MQ_USERNAME}
+      RABBITMQ_DEFAULT_PASS: ${MQ_PASSWORD}
+      RABBITMQ_DEFAULT_VHOST: /
+      # 컨테이너 mem_limit(512m)에 맞춰 Erlang VM의 메모리 알람 임계치를 조정한다.
+      # 기본값(호스트 감지 메모리의 40%)을 그대로 두면 너무 일찍 publisher가 막히므로,
+      # 컨테이너 한도의 80%(약 410MB) 선에서 flow control이 걸리도록 별도 conf 파일 없이 설정한다.
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit vm_memory_high_watermark 0.8"
+    mem_limit: 512m
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - rabbitmq_logs:/var/log/rabbitmq
+    networks:
+      - mulTicket-network
+    restart: always
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+
+  #모니터링용 프로메테우스 그라파나 설정
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      # 상대경로(./) — dev(root)/prod(opc) 사용자별 홈 디렉토리 차이와 무관하게 동작
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=7d'
+    networks:
+      - mulTicket-network
+    restart: always
+    depends_on:
+      - app
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 1g
+    volumes:
+      - grafana_data:/var/lib/grafana
+      # 데이터소스·알림 규칙·슬랙 연락처를 파일로 등록한다(grafana/provisioning). 컨테이너를 새로 만들거나
+      # 볼륨이 비어도 같은 알림이 다시 생긴다. 파일을 고치면 배포 스크립트가 grafana를 재시작해 반영한다.
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      # 알림 슬랙 웹훅(grafana/provisioning/alerting/contact-points.yml이 읽는다). 서버 .env에 없으면 앱 슬랙 웹훅으로
+      # 대신한다 — 빈 값이면 연락처 등록이 실패해 Grafana가 기동하지 못한다.
+      GRAFANA_URL: ${GRAFANA_URL:-${SLACK_WEBHOOK_URL}}
+    networks:
+      - mulTicket-network
+    restart: always
+    depends_on:
+      - prometheus
+
+volumes:
+  rabbitmq_data:
+    driver: local
+  rabbitmq_logs:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  debezium_offset_data:
+    driver: local
+
+networks:
+  mulTicket-network:
+    external: true

@@ -1,0 +1,60 @@
+// 인프라 모듈 — Spring 애플리케이션·DB 밖의 외부 연결(Redis, RabbitMQ, Debezium CDC, 스토리지, PG·이니시스,
+// 메일, 푸시, Slack, 외부 공연 API, 소셜 로그인)을 둔다. domain의 port 인터페이스를 구현한다.
+dependencies {
+	api project(':domain')
+
+	// Redis / 분산락 / rate limit
+	api "com.redis.om:redis-om-spring:1.0.7"
+	annotationProcessor "com.redis.om:redis-om-spring:1.0.7"
+	api 'org.springframework.boot:spring-boot-starter-data-redis'
+	api 'org.redisson:redisson:3.40.0'
+	api 'com.bucket4j:bucket4j_jdk17-redisson:8.14.0'
+
+	// 메시징(RabbitMQ) / outbox → CDC
+	api 'org.springframework.boot:spring-boot-starter-amqp'
+	api 'io.debezium:debezium-api:3.1.1.Final'
+	// debezium-embedded가 끌어오는 org.apache.kafka:connect-runtime이 구버전(non-jakarta)
+	// swagger-annotations(2.2.8, Schema.types() 없음)를 함께 가져와 springdoc이 요구하는
+	// swagger-annotations-jakarta(2.2.27)와 클래스명이 충돌한다(런타임 NoSuchMethodError:
+	// Schema.types()). 이 앱은 Kafka Connect의 REST API를 쓰지 않는 임베디드 모드라 안전하게 제외.
+	api('io.debezium:debezium-embedded:3.1.1.Final') {
+		exclude group: 'io.swagger.core.v3', module: 'swagger-annotations'
+	}
+	api 'io.debezium:debezium-connector-postgres:3.1.1.Final'
+
+	// 파일 업로드(Cloudflare R2, S3 호환 API) — awssdk 버전은 루트의 spring-cloud-aws BOM이 관리한다
+	api 'software.amazon.awssdk:s3'
+	api 'io.awspring.cloud:spring-cloud-aws-starter'
+
+	// 소셜 로그인(OAuth2/OIDC 제공자 사용자 정보 조회) — CustomOAuth2Service/CustomOidcOAuth2Service
+	api 'org.springframework.boot:spring-boot-starter-oauth2-client'
+
+	// 외부 연동(결제 / 검색 / 알림 / 장애 대응)
+	api 'io.portone:server-sdk:0.24.0'
+	api 'com.meilisearch.sdk:meilisearch-java:0.20.1'
+	api 'com.squareup.okhttp3:okhttp:4.12.0'
+	api 'com.google.firebase:firebase-admin:9.8.0'
+	api 'io.github.resilience4j:resilience4j-spring-boot3:2.1.0'
+	api 'com.slack.api:slack-api-client:1.30.0'
+	// MQ 소비 실패를 Sentry로 보낸다(Sentry 자동 설정 starter는 app 모듈에 있다)
+	implementation 'io.sentry:sentry:7.9.0'
+
+	// 메일(템플릿은 thymeleaf)
+	api 'org.springframework.boot:spring-boot-starter-mail'
+	api 'org.springframework.boot:spring-boot-starter-thymeleaf'
+}
+
+// redis-om 어노테이션 프로세서가 문서 메타모델(AutoCompleteDocument$ 등)을 생성하는 위치
+def generatedDir = "src/main/generated"
+
+sourceSets {
+	main.java.srcDir generatedDir
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.getGeneratedSourceOutputDirectory().set(file(generatedDir))
+}
+
+clean.doLast {
+	file(generatedDir).deleteDir()
+}

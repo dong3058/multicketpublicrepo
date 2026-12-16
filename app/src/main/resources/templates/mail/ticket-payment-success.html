@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>공연 예매 완료 안내</title>
+</head>
+<body>
+<div style="max-width:480px; margin:40px auto; font-family:sans-serif; border:1px solid #e0e0e0; border-radius:8px; padding:32px;">
+    <h2 style="color:#333;">공연 예매 완료 안내</h2>
+    <p style="color:#555;" th:text="${nickName} + '님, 예매가 완료되었습니다.'"></p>
+    <table style="width:100%; border-collapse:collapse; margin:20px 0;">
+        <tr>
+            <td style="padding:8px 0; color:#999; width:100px;">공연명</td>
+            <td style="padding:8px 0; color:#333;" th:text="${performanceTitle}"></td>
+        </tr>
+        <tr>
+            <td style="padding:8px 0; color:#999;">관람일시</td>
+            <td style="padding:8px 0; color:#333;" th:text="${showDateTime} != null ? ${#temporals.format(showDateTime, 'yyyy.MM.dd HH:mm')} : '-'"></td>
+        </tr>
+        <tr>
+            <td style="padding:8px 0; color:#999;">결제 금액</td>
+            <td style="padding:8px 0; color:#333;" th:text="${#numbers.formatInteger(amount, 1, 'COMMA')} + '원'"></td>
+        </tr>
+    </table>
+    <p style="color:#999; font-size:13px;">문의사항이 있으시면 고객센터로 연락해주세요.</p>
+</div>
+</body>
+</html>

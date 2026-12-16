@@ -1,0 +1,18 @@
+# 알림 규칙(rules.yml)이 notification_settings.receiver로 가리키는 슬랙 연락처.
+# 규칙이 가리키는 연락처가 없으면 규칙 등록이 실패해 Grafana가 기동하지 못하므로 함께 등록한다.
+# uid는 UI에서 만든 기존 연락처 항목 값 그대로다 — 이미 있는 서버에서는 같은 항목을 갱신해 알림이 두 번 가지 않는다.
+# 웹훅 주소는 저장소에 두지 않는다. 서버 .env의 GRAFANA_URL을 docker-compose.yml이 컨테이너 환경변수로
+# 넘기고, Grafana가 아래 ${...}를 그 값으로 바꾼다.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: slack contact point
+    receivers:
+      - uid: ag103f7d4t6v4e
+        type: slack
+        settings:
+          text: '{{ template "slack.compact.text" . }}'
+          title: '{{ template "slack.compact.title" . }}'
+          url: ${GRAFANA_URL}
+        disableResolveMessage: false

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OAuth2 콜백 - 테스트</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #f5f6f8;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 16px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+      padding: 40px;
+      width: 100%;
+      max-width: 560px;
+    }
+
+    .status-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      margin: 0 auto 20px;
+    }
+    .status-icon.success { background: #e8f5e9; }
+    .status-icon.error   { background: #fde8e8; }
+
+    h1 {
+      font-size: 20px;
+      font-weight: 700;
+      color: #111;
+      text-align: center;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: 13px;
+      color: #888;
+      text-align: center;
+      margin-bottom: 28px;
+    }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: #888;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+
+    .token-box {
+      position: relative;
+      background: #f8f9fa;
+      border: 1px solid #e9ecef;
+      border-radius: 10px;
+      padding: 14px 46px 14px 16px;
+      margin-bottom: 20px;
+      word-break: break-all;
+    }
+
+    .token-text {
+      font-family: 'Courier New', monospace;
+      font-size: 12px;
+      color: #333;
+      line-height: 1.6;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: #fff;
+      border: 1px solid #dee2e6;
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 11px;
+      color: #666;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .copy-btn:hover { background: #f0f0f0; }
+    .copy-btn.copied { color: #1e7e34; border-color: #1e7e34; }
+
+    .payload-box {
+      background: #f0f4ff;
+      border: 1px solid #d0d9ff;
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 28px;
+    }
+
+    .payload-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .payload-table td {
+      padding: 5px 0;
+      vertical-align: top;
+    }
+    .payload-table td:first-child {
+      font-weight: 600;
+      color: #5c6ac4;
+      width: 90px;
+      padding-right: 12px;
+    }
+    .payload-table td:last-child {
+      color: #333;
+      word-break: break-all;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 10px;
+    }
+
+    .btn {
+      flex: 1;
+      padding: 12px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      text-align: center;
+      transition: opacity 0.15s;
+      border: none;
+    }
+    .btn:hover { opacity: 0.85; }
+
+    .btn-primary { background: #3182f6; color: #fff; }
+    .btn-outline { background: #fff; color: #555; border: 1.5px solid #dee2e6; }
+
+    .error-box {
+      background: #fff5f5;
+      border: 1px solid #fed7d7;
+      border-radius: 10px;
+      padding: 16px;
+      color: #c53030;
+      font-size: 13px;
+      margin-bottom: 24px;
+      text-align: center;
+    }
+
+    #noToken { display: none; }
+    #hasToken { display: none; }
+  </style>
+</head>
+<body>
+<div class="card">
+
+  <!-- 토큰 있을 때 -->
+  <div id="hasToken">
+    <div class="status-icon success">✓</div>
+    <h1>로그인 성공</h1>
+    <p class="subtitle">JWT 액세스 토큰이 발급되었습니다.</p>
+
+    <div class="section-label">Access Token</div>
+    <div class="token-box">
+      <span class="token-text" id="tokenDisplay"></span>
+      <button class="copy-btn" id="copyBtn" onclick="copyToken()">복사</button>
+    </div>
+
+    <div class="section-label">Payload 디코딩</div>
+    <div class="payload-box">
+      <table class="payload-table" id="payloadTable"></table>
+    </div>
+
+    <div class="btn-row">
+      <a class="btn btn-primary" href="/test/login">다시 테스트</a>
+      <button class="btn btn-outline" onclick="testAuth()">인증 요청 테스트</button>
+    </div>
+  </div>
+
+  <!-- 토큰 없을 때 -->
+  <div id="noToken">
+    <div class="status-icon error">✕</div>
+    <h1>토큰 없음</h1>
+    <div class="error-box">
+      URL에 <code>?token=</code> 파라미터가 없습니다.<br>
+      OAuth2 로그인 후 이 페이지로 리다이렉트됩니다.
+    </div>
+    <a class="btn btn-primary" href="/test/login">로그인 테스트로 이동</a>
+  </div>
+
+</div>
+
+<script>
+  const params = new URLSearchParams(location.search);
+  const token = params.get('token');
+
+  if (token) {
+    document.getElementById('hasToken').style.display = 'block';
+    document.getElementById('tokenDisplay').textContent = token;
+    renderPayload(token);
+  } else {
+    document.getElementById('noToken').style.display = 'block';
+  }
+
+  function renderPayload(jwt) {
+    try {
+      const parts = jwt.split('.');
+      if (parts.length !== 3) throw new Error('형식 오류');
+      const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+      const table = document.getElementById('payloadTable');
+
+      const rows = Object.entries(payload).map(([k, v]) => {
+        let display = v;
+        if (k === 'exp' || k === 'iat') {
+          display = new Date(v * 1000).toLocaleString('ko-KR') + ' (' + v + ')';
+        }
+        return `<tr><td>${k}</td><td>${display}</td></tr>`;
+      });
+      table.innerHTML = rows.join('');
+    } catch {
+      document.getElementById('payloadTable').innerHTML =
+        '<tr><td colspan="2" style="color:#888;font-size:12px">디코딩 실패</td></tr>';
+    }
+  }
+
+  function copyToken() {
+    navigator.clipboard.writeText(token).then(() => {
+      const btn = document.getElementById('copyBtn');
+      btn.textContent = '복사됨';
+      btn.classList.add('copied');
+      setTimeout(() => { btn.textContent = '복사'; btn.classList.remove('copied'); }, 2000);
+    });
+  }
+
+  async function testAuth() {
+    try {
+      const res = await fetch('/member/me', {
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      const data = await res.json();
+      alert('[' + res.status + '] ' + JSON.stringify(data, null, 2));
+    } catch (e) {
+      alert('요청 실패: ' + e.message);
+    }
+  }
+</script>
+</body>
+</html>

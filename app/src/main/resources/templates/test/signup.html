@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>이메일 회원가입 테스트</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #f5f6f8;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 16px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+      padding: 48px 40px;
+      width: 100%;
+      max-width: 440px;
+    }
+
+    .badge {
+      display: inline-block;
+      background: #fff3cd;
+      color: #856404;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 20px;
+      letter-spacing: 0.05em;
+      margin-bottom: 20px;
+    }
+
+    h1 { font-size: 22px; font-weight: 700; color: #111; margin-bottom: 6px; }
+    .subtitle { font-size: 13px; color: #888; margin-bottom: 32px; line-height: 1.6; }
+
+    /* 스텝 표시 */
+    .steps {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      margin-bottom: 32px;
+    }
+    .step {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+    }
+    .step-circle {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 700;
+      background: #e9ecef;
+      color: #aaa;
+      transition: background 0.2s, color 0.2s;
+    }
+    .step-label { font-size: 11px; color: #aaa; font-weight: 600; transition: color 0.2s; }
+    .step.active .step-circle { background: #3182f6; color: #fff; }
+    .step.active .step-label { color: #3182f6; }
+    .step.done .step-circle { background: #12b76a; color: #fff; }
+    .step.done .step-label { color: #12b76a; }
+    .step-line { flex: 1; height: 2px; background: #e9ecef; margin-bottom: 18px; transition: background 0.2s; }
+    .step-line.done { background: #12b76a; }
+
+    /* 폼 */
+    .form-group { margin-bottom: 16px; }
+    .form-label { display: block; font-size: 12px; font-weight: 600; color: #555; margin-bottom: 6px; }
+    .input-row { display: flex; gap: 8px; }
+
+    input[type="text"],
+    input[type="email"],
+    input[type="password"] {
+      width: 100%;
+      padding: 12px 14px;
+      border: 1.5px solid #dee2e6;
+      border-radius: 10px;
+      font-size: 14px;
+      color: #111;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus { border-color: #3182f6; }
+    input:disabled { background: #f8f9fa; color: #888; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 20px;
+      border: none;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+    .btn:active:not(:disabled) { transform: translateY(0); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-primary { background: #3182f6; color: #fff; width: 100%; margin-top: 4px; }
+    .btn-outline { background: #fff; color: #3182f6; border: 1.5px solid #3182f6; flex-shrink: 0; }
+    .btn-success { background: #12b76a; color: #fff; width: 100%; margin-top: 4px; }
+
+    /* 알림 박스 */
+    .alert {
+      padding: 12px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-top: 12px;
+      display: none;
+    }
+    .alert.error { background: #fff5f5; border: 1px solid #fed7d7; color: #c53030; }
+    .alert.success { background: #f0fff4; border: 1px solid #9ae6b4; color: #276749; }
+    .alert.info { background: #f0f4ff; border: 1px solid #c3d4ff; color: #3a4fbf; }
+
+    /* 패널 */
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    /* 결과 */
+    .result-icon {
+      width: 64px; height: 64px;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 30px;
+      margin: 0 auto 20px;
+      background: #f0fff4;
+    }
+    .result-box {
+      background: #f8f9fa;
+      border: 1px solid #e9ecef;
+      border-radius: 10px;
+      padding: 16px;
+      margin: 20px 0;
+    }
+    .result-row { display: flex; gap: 12px; font-size: 13px; padding: 4px 0; }
+    .result-key { font-weight: 600; color: #5c6ac4; width: 80px; flex-shrink: 0; }
+    .result-val { color: #333; word-break: break-all; }
+
+    /* 타이머 */
+    .timer { font-size: 12px; color: #e74c3c; font-weight: 600; margin-top: 4px; display: none; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <span class="badge">TEST ENVIRONMENT</span>
+  <h1>이메일 회원가입</h1>
+  <p class="subtitle">이메일 인증 후 회원가입을 진행합니다.</p>
+
+  <!-- 스텝 인디케이터 -->
+  <div class="steps">
+    <div class="step active" id="stepEl1">
+      <div class="step-circle">1</div>
+      <div class="step-label">이메일</div>
+    </div>
+    <div class="step-line" id="line1"></div>
+    <div class="step" id="stepEl2">
+      <div class="step-circle">2</div>
+      <div class="step-label">코드 확인</div>
+    </div>
+    <div class="step-line" id="line2"></div>
+    <div class="step" id="stepEl3">
+      <div class="step-circle">3</div>
+      <div class="step-label">정보 입력</div>
+    </div>
+  </div>
+
+  <!-- Step 1: 이메일 입력 & 인증코드 발송 -->
+  <div class="panel active" id="panel1">
+    <div class="form-group">
+      <label class="form-label">이메일</label>
+      <div class="input-row">
+        <input type="email" id="email" placeholder="example@email.com" autocomplete="off">
+        <button class="btn btn-outline" onclick="sendCode()">발송</button>
+      </div>
+      <div class="timer" id="timer1"></div>
+    </div>
+    <div class="alert" id="alert1"></div>
+  </div>
+
+  <!-- Step 2: 인증코드 입력 -->
+  <div class="panel" id="panel2">
+    <div class="form-group">
+      <label class="form-label">이메일</label>
+      <input type="email" id="emailDisplay" disabled>
+    </div>
+    <div class="form-group">
+      <label class="form-label">인증 코드</label>
+      <div class="input-row">
+        <input type="text" id="authCode" placeholder="6자리 코드 입력" maxlength="6" autocomplete="off">
+        <button class="btn btn-outline" onclick="resendCode()">재발송</button>
+      </div>
+      <div class="timer" id="timer2"></div>
+    </div>
+    <button class="btn btn-primary" onclick="verifyCode()">인증 확인</button>
+    <div class="alert" id="alert2"></div>
+  </div>
+
+  <!-- Step 3: 회원 정보 입력 -->
+  <div class="panel" id="panel3">
+    <div class="form-group">
+      <label class="form-label">이메일</label>
+      <input type="email" id="emailFinal" disabled>
+    </div>
+    <div class="form-group">
+      <label class="form-label">닉네임 <span style="color:#888;font-weight:400">(2~20자)</span></label>
+      <input type="text" id="nickName" placeholder="닉네임을 입력하세요" maxlength="20">
+    </div>
+    <div class="form-group">
+      <label class="form-label">비밀번호 <span style="color:#888;font-weight:400">(8자 이상)</span></label>
+      <input type="password" id="password" placeholder="비밀번호를 입력하세요">
+    </div>
+    <button class="btn btn-primary" onclick="signUp()">회원가입</button>
+    <div class="alert" id="alert3"></div>
+  </div>
+
+  <!-- Step 4: 완료 -->
+  <div class="panel" id="panel4">
+    <div style="text-align:center">
+      <div class="result-icon">✓</div>
+      <h1 style="margin-bottom:8px">가입 완료!</h1>
+      <p class="subtitle">회원가입이 성공적으로 완료되었습니다.</p>
+    </div>
+    <div class="result-box" id="resultBox"></div>
+    <a href="/test/login" style="display:block;margin-top:8px">
+      <button class="btn btn-success" style="width:100%">로그인 테스트로 이동</button>
+    </a>
+  </div>
+</div>
+
+<script>
+  let currentEmail = '';
+  let timerInterval = null;
+
+  /* ── 유틸 ── */
+  function showAlert(id, msg, type) {
+    const el = document.getElementById(id);
+    el.textContent = msg;
+    el.className = 'alert ' + type;
+    el.style.display = 'block';
+  }
+  function hideAlert(id) {
+    document.getElementById(id).style.display = 'none';
+  }
+
+  function goStep(n) {
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    document.getElementById('panel' + n).classList.add('active');
+
+    // 스텝 인디케이터 업데이트
+    for (let i = 1; i <= 3; i++) {
+      const el = document.getElementById('stepEl' + i);
+      el.classList.remove('active', 'done');
+      if (i < n) el.classList.add('done');
+      else if (i === n) el.classList.add('active');
+    }
+    for (let i = 1; i <= 2; i++) {
+      const line = document.getElementById('line' + i);
+      line.classList.toggle('done', i < n);
+    }
+  }
+
+  function startTimer(timerId, seconds) {
+    clearInterval(timerInterval);
+    const el = document.getElementById(timerId);
+    el.style.display = 'block';
+    let remaining = seconds;
+    const tick = () => {
+      const m = String(Math.floor(remaining / 60)).padStart(2, '0');
+      const s = String(remaining % 60).padStart(2, '0');
+      el.textContent = `코드 유효 시간: ${m}:${s}`;
+      if (remaining-- <= 0) {
+        clearInterval(timerInterval);
+        el.textContent = '코드가 만료되었습니다. 재발송해주세요.';
+      }
+    };
+    tick();
+    timerInterval = setInterval(tick, 1000);
+  }
+
+  /* ── Step 1: 인증코드 발송 ── */
+  async function sendCode() {
+    hideAlert('alert1');
+    const email = document.getElementById('email').value.trim();
+    if (!email) { showAlert('alert1', '이메일을 입력해주세요.', 'error'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showAlert('alert1', '올바른 이메일 형식이 아닙니다.', 'error'); return;
+    }
+
+    showAlert('alert1', '인증 코드를 발송 중입니다...', 'info');
+
+    try {
+      const res = await fetch('/mail/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email })
+      });
+
+      if (!res.ok) {
+        const err = await res.text();
+        showAlert('alert1', '발송 실패: ' + (err || res.status), 'error');
+        return;
+      }
+
+      currentEmail = email;
+      document.getElementById('emailDisplay').value = email;
+      document.getElementById('emailFinal').value = email;
+      showAlert('alert1', '인증 코드가 발송되었습니다.', 'success');
+
+      setTimeout(() => {
+        hideAlert('alert1');
+        goStep(2);
+        startTimer('timer2', 300);
+      }, 800);
+
+    } catch (e) {
+      showAlert('alert1', '요청 중 오류가 발생했습니다: ' + e.message, 'error');
+    }
+  }
+
+  /* ── Step 2: 재발송 ── */
+  async function resendCode() {
+    hideAlert('alert2');
+    showAlert('alert2', '인증 코드를 재발송 중입니다...', 'info');
+    try {
+      const res = await fetch('/mail/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: currentEmail })
+      });
+      if (!res.ok) {
+        const err = await res.text();
+        showAlert('alert2', '재발송 실패: ' + (err || res.status), 'error');
+        return;
+      }
+      document.getElementById('authCode').value = '';
+      startTimer('timer2', 300);
+      showAlert('alert2', '인증 코드가 재발송되었습니다.', 'success');
+    } catch (e) {
+      showAlert('alert2', '요청 중 오류: ' + e.message, 'error');
+    }
+  }
+
+  /* ── Step 2: 인증코드 확인 ── */
+  async function verifyCode() {
+    hideAlert('alert2');
+    const authCode = document.getElementById('authCode').value.trim();
+    if (!authCode) { showAlert('alert2', '인증 코드를 입력해주세요.', 'error'); return; }
+
+    try {
+      const res = await fetch('/mail/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: currentEmail, authCode })
+      });
+
+      if (!res.ok) {
+        const err = await res.text();
+        showAlert('alert2', '인증 실패: ' + (err || '코드가 올바르지 않습니다.'), 'error');
+        return;
+      }
+
+      clearInterval(timerInterval);
+      document.getElementById('timer2').style.display = 'none';
+      showAlert('alert2', '이메일 인증이 완료되었습니다.', 'success');
+
+      setTimeout(() => { goStep(3); }, 600);
+
+    } catch (e) {
+      showAlert('alert2', '요청 중 오류: ' + e.message, 'error');
+    }
+  }
+
+  /* ── Step 3: 회원가입 ── */
+  async function signUp() {
+    hideAlert('alert3');
+    const nickName = document.getElementById('nickName').value.trim();
+    const password = document.getElementById('password').value;
+
+    if (nickName.length < 2) { showAlert('alert3', '닉네임은 2자 이상이어야 합니다.', 'error'); return; }
+    if (password.length < 8) { showAlert('alert3', '비밀번호는 8자 이상이어야 합니다.', 'error'); return; }
+
+    try {
+      const res = await fetch('/api/member/request/signUp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: currentEmail, nickName, password })
+      });
+
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        const msg = (data && (data.message || JSON.stringify(data))) || res.status;
+        showAlert('alert3', '가입 실패: ' + msg, 'error');
+        return;
+      }
+
+      // 결과 표시
+      const box = document.getElementById('resultBox');
+      const rows = [
+        ['이메일', data.email ?? currentEmail],
+        ['닉네임', data.nickName ?? nickName],
+        ['로그인', data.loginType ?? '-'],
+        ['타입', data.memberType ?? '-'],
+      ];
+      box.innerHTML = rows.map(([k, v]) =>
+        `<div class="result-row"><span class="result-key">${k}</span><span class="result-val">${v}</span></div>`
+      ).join('');
+
+      goStep(4);
+
+    } catch (e) {
+      showAlert('alert3', '요청 중 오류: ' + e.message, 'error');
+    }
+  }
+
+  /* Enter 키 지원 */
+  document.getElementById('email').addEventListener('keydown', e => { if (e.key === 'Enter') sendCode(); });
+  document.getElementById('authCode').addEventListener('keydown', e => { if (e.key === 'Enter') verifyCode(); });
+  document.getElementById('nickName').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('password').focus(); });
+  document.getElementById('password').addEventListener('keydown', e => { if (e.key === 'Enter') signUp(); });
+</script>
+</body>
+</html>

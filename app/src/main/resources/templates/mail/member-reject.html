@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>창작자 가입 승인 거절 안내</title>
+</head>
+<body>
+<div style="max-width:480px; margin:40px auto; font-family:sans-serif; border:1px solid #e0e0e0; border-radius:8px; padding:32px;">
+    <h2 style="color:#333;">창작자 가입 승인 거절 안내</h2>
+    <p style="color:#555;" th:text="${닉네임} + '님, 신청하신 창작자 가입이 아쉽게도 승인되지 않았습니다.'"></p>
+    <table style="width:100%; border-collapse:collapse; margin:20px 0;">
+        <tr>
+            <td style="padding:8px 0; color:#999; vertical-align:top; width:100px;">거절 사유</td>
+            <td style="padding:8px 0; color:#333;" th:text="${거절사유}"></td>
+        </tr>
+    </table>
+    <p style="color:#999; font-size:13px;">문의사항이 있으시면 고객센터로 연락해주세요.</p>
+</div>
+</body>
+</html>

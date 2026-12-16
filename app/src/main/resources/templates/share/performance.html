@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fe7e4f">
+  <link rel="icon" href="https://multicket.co.kr/img/icon-48.png" sizes="48x48">
+  <link rel="apple-touch-icon" href="https://multicket.co.kr/img/icon-180.png">
+  <title th:text="${title}">멀티켓</title>
+  <meta name="description" th:content="${description}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="멀티켓">
+  <meta property="og:title" th:content="${title}">
+  <meta property="og:description" th:content="${description}">
+  <meta property="og:url" th:content="|https://share.multicket.co.kr/p/${id}|">
+  <meta th:if="${posterUrl != null}" property="og:image" th:content="${posterUrl}">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" th:href="|https://share.multicket.co.kr/p/${id}|">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="https://multicket.co.kr/landing.css?v=3">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="https://multicket.co.kr/" aria-label="멀티켓 홈"><img src="https://multicket.co.kr/img/logo.svg" alt="멀티켓" width="128" height="32"></a>
+  </header>
+  <main class="page">
+    <figure th:if="${posterUrl != null}" class="poster-sheet sheet">
+      <span class="tape" aria-hidden="true"></span>
+      <img class="poster" th:src="${posterUrl}" th:alt="${title + ' 포스터'}">
+    </figure>
+    <section class="info-sheet sheet">
+      <h1 class="title" th:text="${title}">공연 제목</h1>
+      <dl class="meta">
+        <div th:if="${venue != null}"><dt>공연장</dt><dd th:text="${venue}"></dd></div>
+        <div th:if="${period != null}"><dt>기간</dt><dd th:text="${period}"></dd></div>
+      </dl>
+      <nav class="tabs" aria-label="앱에서 열기">
+        <a class="tab tab--primary" th:href="|multicket://p/${id}|" data-action="app_open"><span class="tab-label">앱이 있다면</span><span class="tab-action"><span th:text="${primaryLabel}">공연 보기</span><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
+      </nav>
+      <nav class="tabs" aria-label="앱 설치">
+        <a class="tab" href="https://apps.apple.com/kr/app/id6791933352" data-action="store" data-platform="ios"><span class="tab-label">앱이 없다면</span><span class="tab-action">App Store<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
+          <a class="tab" href="https://play.google.com/store/apps/details?id=com.multicket.multicket" data-action="store" data-platform="android"><span class="tab-label">앱이 없다면</span><span class="tab-action">Google Play<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
+      </nav>
+    </section>
+    <section th:if="${!vendors.isEmpty()}" class="vendors sheet" aria-labelledby="vendors-title">
+      <h2 id="vendors-title">예매처</h2>
+      <ul>
+        <li th:each="vendor : ${vendors}">
+          <a data-action="outlink" th:href="${vendor.url}" target="_blank" rel="noopener"><span th:text="${vendor.name + '에서 예매'}">예매하기</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
+        </li>
+      </ul>
+    </section>
+  </main>
+  <script th:inline="javascript">
+    window.LANDING = {"showId": /*[[${id}]]*/ "0", "source": /*[[${source}]]*/ ""};
+  </script>
+  <script src="https://multicket.co.kr/landing.js?v=3" defer></script>
+</body>
+</html>

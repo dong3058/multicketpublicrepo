@@ -1,0 +1,14 @@
+// 공통 모듈 — 보안 유틸(JWT), 전역 예외 처리, 공통 응답 형식, 어노테이션 정의처럼 전역적으로 쓰는 것을 둔다.
+// 내부 모듈을 아무것도 의존하지 않는다.
+dependencies {
+	api 'org.springframework.boot:spring-boot-starter-web'
+	api 'org.springframework.boot:spring-boot-starter-validation'
+	api 'org.springframework.boot:spring-boot-starter-security'
+	api 'io.jsonwebtoken:jjwt:0.12.6'
+	// DTO의 @Schema 등 Swagger 어노테이션만 쓴다. 문서 UI(springdoc)는 app 모듈에 있다.
+	api 'io.swagger.core.v3:swagger-annotations-jakarta:2.2.27'
+
+	// GlobalExceptionHandler가 서킷 브레이커 차단(CallNotPermittedException)을 503으로 바꾸고, 예상 밖 예외를 Sentry로 보낸다.
+	implementation 'io.github.resilience4j:resilience4j-circuitbreaker:2.1.0'
+	implementation 'io.sentry:sentry:7.9.0'
+}

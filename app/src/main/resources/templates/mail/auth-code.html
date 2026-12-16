@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>이메일 인증</title>
+</head>
+<body>
+<div style="max-width:480px; margin:40px auto; font-family:sans-serif; border:1px solid #e0e0e0; border-radius:8px; padding:32px;">
+    <h2 style="color:#333;">이메일 인증</h2>
+    <p style="color:#555;">아래 인증 코드를 입력해주세요. 코드는 <strong>5분</strong> 동안 유효합니다.</p>
+    <div style="text-align:center; margin:24px 0;">
+        <span th:text="${인증코드}" style="display:inline-block; font-size:28px; font-weight:bold; letter-spacing:6px; color:#4a6cf7; background:#f0f4ff; padding:16px 32px; border-radius:6px;"></span>
+    </div>
+    <p style="color:#999; font-size:13px;">본인이 요청하지 않은 경우 이 메일을 무시하셔도 됩니다.</p>
+</div>
+</body>
+</html>

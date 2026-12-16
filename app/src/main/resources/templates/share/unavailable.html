@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fe7e4f">
+  <link rel="icon" href="https://multicket.co.kr/img/icon-48.png" sizes="48x48">
+  <link rel="apple-touch-icon" href="https://multicket.co.kr/img/icon-180.png">
+  <title>멀티켓</title>
+  <meta name="description" content="멀티켓에서 공연을 확인하세요">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="멀티켓">
+  <meta property="og:title" content="멀티켓">
+  <meta property="og:description" content="멀티켓에서 공연을 확인하세요">
+  <meta property="og:url" th:content="|https://share.multicket.co.kr/p/${id}|">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" th:href="|https://share.multicket.co.kr/p/${id}|">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="https://multicket.co.kr/landing.css?v=3">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="https://multicket.co.kr/" aria-label="멀티켓 홈"><img src="https://multicket.co.kr/img/logo.svg" alt="멀티켓" width="128" height="32"></a>
+  </header>
+  <main class="page">
+    <section class="empty-sheet sheet">
+      <span class="tape" aria-hidden="true"></span>
+      <h1 class="title">잠시 후 다시 열어 주세요</h1>
+      <p>지금 공연 정보를 불러오지 못했어요. 새로고침하거나 멀티켓 앱에서 확인해 주세요.</p>
+      <nav class="tabs" aria-label="앱 설치">
+        <a class="tab" href="https://apps.apple.com/kr/app/id6791933352" data-action="store" data-platform="ios"><span class="tab-label">멀티켓 앱 받기</span><span class="tab-action">App Store<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
+          <a class="tab" href="https://play.google.com/store/apps/details?id=com.multicket.multicket" data-action="store" data-platform="android"><span class="tab-label">멀티켓 앱 받기</span><span class="tab-action">Google Play<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
+      </nav>
+    </section>
+  </main>
+  <script th:inline="javascript">
+    window.LANDING = {"showId": /*[[${id}]]*/ "0", "source": /*[[${source}]]*/ ""};
+  </script>
+  <script src="https://multicket.co.kr/landing.js?v=3" defer></script>
+</body>
+</html>

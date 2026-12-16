@@ -1,0 +1,360 @@
+spring:
+  application:
+    name: project
+  jackson:
+    time-zone: Asia/Seoul
+    serialization:
+      write-dates-as-timestamps: false
+  batch:
+    jdbc:
+      initialize-schema: never
+    job:
+      enabled: false
+
+
+  cdnurl: ${CDN_URL}
+  filesize: 5242880 # default 5MB
+  servlet:
+    multipart:
+           max-file-size: 5MB
+           max-request-size: 6MB
+           file-size-threshold: 0
+  cloud:
+    aws:
+      credential:
+        access-key: ${S3_ACCESS_KEY}
+        secret-key: ${S3_SECRET_KEY}
+      s3:
+        endpoint: ${S3_ENDPOINT_URL} # R2 S3 호환 엔드포인트, 예) https://<accountid>.r2.cloudflarestorage.com
+        bucket: ${BUCKET_NAME}
+        personal-base-img: ""
+        project-base-img: ""
+      region: auto
+  rabbitmq:
+    host: rabbitmq
+    password: ${MQ_PASSWORD}
+    port: 5672
+    username: ${MQ_USERNAME}
+  data:
+    redis:
+      host: redis
+      port: 6379
+      password: ${REDIS_PASSWORD}        # 비밀번호 없으면 빈 값 유지
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+    # context가 붙은 changeset은 여기 지정된 context에서만 돈다. 비워 두면 Liquibase가 context 붙은 것까지
+    # 전부 실행하므로 기본값을 default로 고정한다 — 테스트 데이터(106, context:kopis-test)는
+    # LIQUIBASE_CONTEXTS=default,kopis-test로 기동할 때만 들어간다. context 없는 일반 changeset은 항상 실행된다.
+    contexts: ${LIQUIBASE_CONTEXTS:default}
+    # DATABASE_URL(커넥션 풀러)과 별개로 마이그레이션은 direct connection으로 접속한다.
+    url: ${LIQUIBASE_DATABASE_URL}
+    user: ${LIQUIBASE_DATABASE_USERNAME}
+    password: ${LIQUIBASE_DATABASE_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: none
+      database-platform: org.hibernate.dialect.PostgreSQLDialect #org.hibernate.dialect.H2Dialect #org.hibernate.dialect.MySQL8Dialect
+    open-in-view: false
+    properties:
+      hibernate:
+        default_batch_fetch_size: 100
+        jdbc:
+          exception-handling: ignore
+          time_zone: Asia/Seoul
+  mail:
+    host: smtp.gmail.com
+    port: 587
+    username: ${MAIL_USERNAME}
+    password: ${MAIL_PASSWORD}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+  security:
+    oauth2:
+      client:
+        registration:
+          naver:
+            client-name: naver
+            client-id: ${NAVER_CLIENT_ID}
+            client-secret: ${NAVER_CLIENT_SECRET}
+            authorization-grant-type: authorization_code
+            scope:
+              - name
+              - email
+              - nickname
+              - profile_image
+
+            redirect-uri: "{baseUrl}/{action}/oauth2/code/{registrationId}"
+          google:
+            client-name: google
+            client-id: ${GOOGLE_CLIENT_ID}
+            client-secret: ${GOOGLE_CLIENT_SECRET}
+            scope:
+              #- openid   # sub(고유ID) 제공, 없으면 user-name-attribute 못 잡을 수 있음
+              - email    # email, email_verified
+              - profile  # name, given_name, family_name, picture, locale
+          kakao:
+            client-name: kakao
+            client-id: ${KAKAO_CLIENT_ID}
+            client-secret: ${KAKAO_CLIENT_SECRET}
+            client-authentication-method: client_secret_post
+            authorization-grant-type: authorization_code
+            scope:
+              - profile_nickname
+              - profile_image
+              - account_email
+              - name
+
+
+            redirect-uri: "{baseUrl}/{action}/oauth2/code/{registrationId}"
+          apple:
+            client-name: apple
+            # TODO: Apple Developer 콘솔에서 발급하는 Services ID(웹/서버 리다이렉트용). 아직 미정 — 값 발급 후 채워야 한다.
+            # 네이티브 앱의 Bundle ID(apple.bundle-id)와는 다른 값이다 — 서버 리다이렉트 방식의 client_secret
+            # JWT 생성(AppleClientSecretGenerator) 및 이 registration에는 반드시 Services ID를 써야 한다.
+            client-id: ${APPLE_SERVICE_ID}
+            # 애플은 고정 client-secret을 지원하지 않는다 — 실제 값은 SecurityConfig가 매 토큰 교환 직전에
+            # AppleClientSecretGenerator(apple.team-id/key-id/private-key 기반 ES256 JWT)로 즉석 생성해 갈아끼운다.
+            # 아래 값은 ClientRegistration.build()의 "비어있으면 안 된다" 검증만 통과시키는 자리표시자일 뿐 실제로는 쓰이지 않는다.
+            client-secret: ${APPLE_CLIENT_SECRET_PLACEHOLDER:placeholder-overwritten-dynamically}
+            client-authentication-method: client_secret_post
+            authorization-grant-type: authorization_code
+            scope:
+              # openid가 있어야 Spring Security가 이 provider를 OIDC 흐름(oidcUserService)으로 라우팅한다.
+              - openid
+              - email
+              # name은 의도적으로 요청하지 않는다 — 애플은 name도 email과 마찬가지로 form 파라미터로만
+              # 내려주기 때문에 요청 시 response_mode=form_post가 필요하고(SecurityConfig의
+              # apple 전용 AuthorizationRequestResolver 참고), 클레임 자체가 id_token에는 절대 실리지
+              # 않아 AppleResponse.getNickName()이 이미 랜덤 UUID를 쓰고 있다(name을 받아도 저장할
+              # 곳이 없음) — 그래서 그냥 요청 자체를 뺀다.
+            redirect-uri: "{baseUrl}/{action}/oauth2/code/{registrationId}"
+        provider:
+          naver:
+            authorization-uri: https://nid.naver.com/oauth2.0/authorize
+            token-uri: https://nid.naver.com/oauth2.0/token
+            user-info-uri: https://openapi.naver.com/v1/nid/me
+            user-name-attribute: response
+          kakao:
+            authorization-uri: https://kauth.kakao.com/oauth/authorize
+            token-uri: https://kauth.kakao.com/oauth/token
+            user-info-uri: https://kapi.kakao.com/v2/user/me
+            user-info-authentication-method: header
+            user-name-attribute: id # Kakao 응답 값 id, connected_at, properties, kakao_accou
+          apple:
+            authorization-uri: https://appleid.apple.com/auth/authorize
+            token-uri: https://appleid.apple.com/auth/token
+            jwk-set-uri: https://appleid.apple.com/auth/keys
+            user-name-attribute: sub
+            # user-info-uri는 의도적으로 비워둔다 — 애플은 REST userinfo 엔드포인트가 없고 id_token 클레임이
+            # 곧 사용자 정보다(CustomOidcOAuth2Service 참고). 비워두면 OidcUserService가 REST 호출 없이
+            # id_token만으로 사용자 정보를 구성한다.
+jwt:
+  issuer: test
+  secret-key: ${JWT_SECRET_KEY}
+
+oauth2:
+  redirect-url: ${OAUTH2_REDIRECT_URL}
+
+# refresh 쿠키(RefreshCookieSupport)의 Secure 속성 — 배포 환경(HTTPS, 리버스 프록시 뒤)에서는 true가
+# 맞지만, 로컬에서 프록시 없이 순수 HTTP로 이 서버를 직접 띄워 테스트할 때는 브라우저가 Secure 쿠키를
+# 저장하지 않으므로 COOKIE_SECURE=false로 오버라이드해서 확인한다.
+cookie:
+  secure: ${COOKIE_SECURE:true}
+
+# CORS 허용 출처(WebConfig) — 콤마로 구분된 origin 목록. dev/prod 서버의 .env에 실제 프론트 도메인을
+# 채워넣고, 미설정 시(로컬 개발)에는 로컬 프론트 기본 포트로 떨어진다.
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,https://localhost:5173}
+
+# 애플 로그인(Sign in with Apple) — 전부 Apple Developer 콘솔에서 발급해야 하는 값이라 아직 미정이다.
+# TODO: 값 발급 후 배포 환경변수로 채워넣을 것.
+apple:
+  team-id: ${APPLE_TEAM_ID:}            # Apple Developer 계정의 Team ID
+  # 서버 리다이렉트 방식(spring oauth2 client 일괄처리 로직): 위 registration.apple.client-id와 동일한
+  # Services ID. client_secret JWT(AppleClientSecretGenerator)의 sub 클레임과 registration의 client-id에 쓰인다.
+  service-id: ${APPLE_SERVICE_ID:}
+  # 클라이언트 SDK 방식: 네이티브 앱(iOS)의 Bundle ID. AppleTokenExchangeClient가 authorizationCode를
+  # 교환할 때 client_id로 쓰고(appleAppClientSecretGenerator의 sub와도 동일해야 함), Services ID와는
+  # 다른 값이다.
+  bundle-id: ${APPLE_BUNDLE_ID:}
+  key-id: ${APPLE_KEY_ID:}              # Sign in with Apple용으로 발급한 키의 Key ID
+  private-key: ${APPLE_PRIVATE_KEY:}    # 위 키의 .p8 파일 내용 전체(PEM). 배포 환경변수 특성상 개행 없이 한 줄 문자열로 주입해야 할 수 있음
+  # id_token 검증(AppleIdentityTokenVerifier) 시 aud 클레임 허용 목록 — 콤마 구분. code 발급 출처(웹
+  # 브라우저=Services ID, 네이티브 앱=Bundle ID)에 따라 aud 값이 다르므로 둘 다 등록해야 한다.
+  allowed-audiences: ${APPLE_ALLOWED_AUDIENCES:}
+
+# 앱 SDK 방식(task.md 4번) — Android가 requestServerAuthCode(SERVER_CLIENT_ID, true)로 발급받은
+# serverAuthCode는 "Web application" 타입 client로 교환해야 하는데, 브라우저 리다이렉트 로그인용
+# registration.google.client-id/secret(GOOGLE_CLIENT_ID/SECRET)이 이미 그 타입이라 그대로 재사용한다
+# (GoogleTokenExchangeClient 참고) — 별도 환경변수를 새로 만들지 않는다.
+# (aud 검증 허용 목록은 만들지 않았다 — 현재 구글 흐름은 access_token으로 REST userinfo를 호출할
+# 뿐 id_token을 파싱하지 않고, 서버가 직접 code↔token 교환을 하므로(우리 client_secret 없이는
+# 교환 자체가 실패) 별도 aud 재검증 없이도 남의 앱용 토큰이 섞일 수 없다. 애플과 달리 android/ios
+# 네이티브 client_id는 이 흐름의 aud로 등장하지도 않는다 — 교환에 쓴 web client_id만 aud가 된다.)
+
+# 카카오 unlink(회원 탈퇴, task.md 2·3번) 전용 — REST API 키(로그인용)와 별개로 Admin Key가 필요하다.
+kakao:
+  admin-key: ${KAKAO_ADMIN_KEY:}
+
+portOne:
+  webHookKey: ${PORT_ONE_WEBHOOK}
+  # 결제(PaymentClient) 전용 스토어/키
+  payment:
+    storeId: ${PORT_ONE_PAYMENT_STORE_ID}
+    secretKey: ${PORT_ONE_PAYMENT_SECRET_KEY}
+  # 본인인증(identity-verifications 단건조회) 전용 키 — 이 API는 storeId를 쓰지 않는다.
+  identity:
+    secretKey: ${PORT_ONE_IDENTITY_SECRET_KEY}
+  # PaymentClient(iamportClient) 전용 스토어/키 — 이름은 "platform"이지만 실제로는 결제(PaymentClient)
+  # 빈이 사용한다. 계좌 실소유주 확인/파트너 등록/정산 수기이체는 더 이상 PortOne을 쓰지 않는다 —
+  # 아래 iniAml(이니시스 AML "정보등록"/"지급요청")로 전부 교체되었다(PortOneConfig 참고).
+  platform:
+    storeId: ${PORT_ONE_PLATFORM_STORE_ID}
+    secretKey: ${PORT_ONE_PLATFORM_SECRET_KEY}
+
+# KG이니시스 AML(가맹점/파트너 "정보등록" + "지급요청") — SDK 없이 HTTP로 직접 호출한다.
+# (https://manual.inicis.com/iniweb/opmall_aml.html — "정보등록"(#popup_110)/"지급요청"(#req) 두 탭,
+# PlatformPartnerClientService/PlatformTransferClientService/IniAmlConfig 참고). PortOne 파트너 등록/
+# 계좌 실소유주 확인/정산 수기이체를 모두 대체했다(task.md 1번/3번) — 티켓 결제(PaymentClient)만
+# 여전히 PortOne(위 portOne.platform/payment)을 그대로 쓴다.
+#
+# 임시 조치(task.md, "KG이니시스 API 임시 비활성화" 항목): 계좌 인증 엔드포인트(BusinessAuthController
+# #submit/update/confirmVerification)만 아직 IniServiceAvailabilityGuard로 막혀 있다. 정보등록·지급요청·송금결과
+# 서비스는 가드를 걷었으므로, 배포 환경에 아래 MID/API KEY를 실제 발급값으로 채워야 한다(비워두면 앱은 기동하지만
+# 호출이 인증 실패한다).
+iniAml:
+  # 운영 도메인 — 매뉴얼 명시값. 미설정 시 이 기본값을 쓴다.
+  baseUrl: ${INICIS_AML_BASE_URL:https://apiwi.inicis.com}
+  # MID(상점아이디, idMerchant) — 이니시스 가맹점관리자에서 발급.
+  mid: ${INICIS_AML_MID:}
+  # X-API-KEY — 가맹점관리자 > 상점정보 > 계약정보 > KEY정보에서 발급. userHash 생성에도 재사용된다.
+  apiKey: ${INICIS_AML_API_KEY:}
+
+# KG이니시스 계좌인증서비스(acctchk) — 정산 파트너 "정보등록"(위 iniAml) 이전 단계에서 계좌 실소유주를
+# 확인한다(PortOne AccountClient가 하던 역할을 대체, task.md 참고). (https://manual.inicis.com/sa/acctchk.html)
+# 이 백엔드는 STEP3(결과조회 요청)/STEP4(결과조회 응답)만 담당한다 — STEP1(계좌인증 요청 팝업)/
+# STEP2(팝업 인증 진행·결과 수신)는 프론트엔드/앱이 자체적으로 처리하므로 apiKey(STEP1 해시 계산용)는
+# 여기 없다. STEP3 요청 바디는 MID와 txid만 필요하다(IniAcctChkConfig 참고). 계좌 인증은 아직 가드로 막혀
+# 있어 미설정을 허용한다.
+iniAcctChk:
+  # 운영 도메인. 스테이징은 https://stgacctchk.inicis.com(매뉴얼 방화벽 안내에 명시).
+  baseUrl: ${INICIS_ACCTCHK_BASE_URL:https://acctchk.inicis.com}
+  # MID — iniAml.mid와 같은 값인지 별도 발급인지 이니시스 기술지원 확인 필요(IniAcctChkConfig 참고).
+  mid: ${INICIS_ACCTCHK_MID:}
+
+# 정산 수수료율(%) — 정산 금액 = 총 판매금액 - 총 판매금액 × 이 비율(원 미만 절사). 정산 row 생성 시점의
+# 값이 settlement.fee_rate에 스냅샷되고, 창작자 예매자 화면의 예상 수수료 표시도 같은 값을 쓴다
+# (SettlementCreationService/SettlementMemo/OrderAdvanceRepositoryImpl 참고).
+settlement:
+  fee-rate: ${SETTLEMENT_FEE_RATE:6.5}
+  # 인증 없는 정산 지급요청 연동 테스트 경로(POST /api/v1/settlement-test/{id}/transfer-request, GET /api/v1/settlement-test/{id})
+  # 활성화 여부 — 실제 KG이니시스 지급요청이 나가므로 테스트할 때만 true로 켠다.
+  test-endpoint-enabled: ${SETTLEMENT_TEST_ENDPOINT_ENABLED:false}
+
+cloudflare:
+  r2:
+    webhook-secret: ${R2_WEBHOOK_SECRET}
+
+kopis:
+  key: ${KOPIS_API_KEY}
+  base-url: http://www.kopis.or.kr/openApi/restful
+  # dev/prod가 전부 이 application-dev 프로파일을 쓰는 동안은(아직 application-prod.yaml 없음)
+  # 서버별 .env의 KOPIS_SCHEDULE_CRON 값만 다르게 줘서 실행 시각을 분리한다 — 두 서버가 같은
+  # 외부 KOPIS API를 같은 시각에 같이 두드리면 레이트리밋 버킷도 서버별로 따로 돌아서(각자 별도
+  # Redis 인스턴스) 사실상 KOPIS 쪽에서 보는 실질 호출량이 두 배가 된다.
+  schedule-cron: ${KOPIS_SCHEDULE_CRON:0 0 0 * * *}
+
+# 공연예술통합전산망에 결제/집계 데이터를 "보내는"(송신) kopisrest 연동 — 위 kopis(공연정보를
+# "받아오는" OpenAPI, GET/XML)와는 완전히 별개다. accessKey/기관코드는 예술경영지원센터에 방화벽
+# 오픈 신청 후 발급받는 값이다(kopisrest/KopisrestConfig 참고). base-url 기본값은 개발(테스트) 서버
+# (9999)이고, 운영 전환 시 운영 포트(9000)와 운영용 accessKey로 바꾼다.
+kopisrest:
+  base-url: ${KOPISREST_BASE_URL:http://180.210.79.29:9999}
+  access-key: ${KOPISREST_ACCESS_KEY:}
+  bsnm-code: ${KOPISREST_BSNM_CODE:}
+  bsnm-name: ${KOPISREST_BSNM_NAME:}
+  # 일/월 전송 스케줄(KopisSendScheduler) 켜기/끄기 — 서버별 .env로 구분한다(dev 서버는 false, 운영은 true 또는 미설정).
+  schedule-enabled: ${KOPISREST_SCHEDULE_ENABLED:true}
+
+holiday:
+  service-key: ${HOLIDAY_API_KEY}
+  base-url: https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/getRestDeInfo
+
+discovery:
+  apikey: ${DISCOVERY_API_KEY}
+  base-url: https://app.ticketmaster.com/discovery/v2
+
+phone:
+  encryption:
+    key: ${PHONE_ENCRYPTION_KEY}
+
+account:
+  encryption:
+    key: ${ACCOUNT_ENCRYPTION_KEY}
+
+oauth:
+  refresh-token:
+    encryption:
+      key: ${OAUTH_REFRESH_TOKEN_ENCRYPTION_KEY}
+
+ci:
+  pepper: ${CI_PEPPER}
+sentry:
+  dsn: ${SENTRY_DSN}
+  send-default-pil: true
+  logs:
+    enabled: true
+  # GlobalExceptionHandler(ExceptionHandlerExceptionResolver, 기본 order 0)보다 뒤에서 돌게 한다 —
+  # 이전 값(Integer.MIN_VALUE 근처)은 Sentry 자동 리졸버가 GlobalExceptionHandler보다 먼저 예외를
+  # 잡아버려서, "Sentry 생략" 주석이 붙은 핸들러도 전부 자동으로 Sentry에 찍히고, 명시적으로
+  # Sentry.captureException()을 부르는 핸들러는 같은 예외 인스턴스라 SDK 중복 감지에 걸려 조용히
+  # 버려지던 문제가 있었다(캡처한 http.status_code 태그가 한 번도 전송되지 못함). 이제
+  # GlobalExceptionHandler가 먼저 처리해 체인을 끝내므로, 거기서 호출하는 캡처만 실제로 전송되고,
+  # 생략하기로 한 핸들러는 Sentry에 안 뜬다. 이 리졸버는 GlobalExceptionHandler가 못 잡는(필터 단계
+  # 등) 예외에 대한 안전망으로만 남는다.
+  exception-resolver-order: 2147483647
+  max-request-body-size: medium
+
+server:
+  forward-headers-strategy: framework
+
+firebase:
+  config-path: ${FIREBASE_TOKEN_PATH}
+
+
+management:
+  server:
+    port: 9091
+  endpoints:
+    web:
+      exposure:
+        include: "prometheus"
+
+# outbox → CDC(Debezium embedded) → RabbitMQ (com.yeogong.demo.outbox.OutboxCdcEngine).
+# spring.datasource.url(커넥션 풀러)과 별개로 직접 지정한다 — pgbouncer 등 트랜잭션 풀러는
+# 로지컬 복제 프로토콜을 지원하지 않아 REPLICATION 권한이 있는 direct connection이 필요하다
+# (liquibase.url이 direct connection을 쓰는 것과 같은 이유). docs/OUTBOX_CDC_FLOW_DEV.md 참고.
+#
+# 임시(task.md, fix/cdcToDataPollingTemp 3번) — OutboxCdcEngine 자체를 주석 처리한 동안은 이
+# cdc.* 설정을 아무도 읽지 않는다. 지우지 않고 주석 처리만 해뒀다 — CDC로 되돌릴 때 그대로 복원한다.
+# cdc:
+#   enabled: ${CDC_ENABLED:true}
+#   database:
+#     host: ${CDC_DATABASE_HOST}
+#     port: ${CDC_DATABASE_PORT:5432}
+#     name: ${CDC_DATABASE_NAME}
+#     username: ${CDC_DATABASE_USERNAME}
+#     password: ${CDC_DATABASE_PASSWORD}
+#   offset:
+#     # docker-compose.yml의 debezium_offset_data named volume에 마운트된 경로 — 단순 재시작
+#     # (docker compose down/up)에도 named volume은 유지되므로 오프셋이 살아남는다.
+#     storage-file-path: ${CDC_OFFSET_STORAGE_FILE_PATH:/app/debezium-offsets/offset.dat}

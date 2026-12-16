@@ -1,0 +1,52 @@
+// 실행 모듈 — 사용자·창작자·관리자 API, 웹훅, 배치·스케줄러가 모두 여기서 하나의 bootJar로 뜬다.
+// 다른 모듈을 의존만 하고, 아무 모듈도 이 모듈을 의존하지 않는다. domain·infra·common의 라이브러리는
+// 각 모듈이 api로 내보내므로 여기서는 실행 모듈에만 필요한 것만 선언한다.
+plugins {
+	id 'org.springframework.boot'
+	id "io.sentry.jvm.gradle"
+}
+
+dependencies {
+	implementation project(':common')
+	implementation project(':domain')
+	implementation project(':infra')
+
+	// API 문서 UI
+	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.3'
+	// 배치 잡(정산, PENDING 정리, 오픈런, KOPIS, Ticketmaster, 해외 백필)
+	implementation 'org.springframework.boot:spring-boot-starter-batch'
+	// Liquibase가 domain 모듈의 changelog(classpath:db/changelog)를 기동 시 적용한다(dev 프로파일)
+	implementation 'org.liquibase:liquibase-core'
+	runtimeOnly 'org.postgresql:postgresql'
+	// S3ImageValidator(domain)가 WebP 업로드를 검증할 때 쓰는 ImageIO 리더 — JDK ImageIO에는 WebP 리더가 없다
+	runtimeOnly 'com.twelvemonkeys.imageio:imageio-webp:3.13.1'
+
+	implementation 'io.sentry:sentry-spring-boot-starter-jakarta:7.9.0'
+	// 모니터링(그라파나·프로메테우스)
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	implementation 'io.micrometer:micrometer-registry-prometheus'
+
+	testImplementation 'org.springframework.security:spring-security-test'
+}
+
+tasks.named('test') {
+	// 테스트 클래스가 많아 Spring 테스트 컨텍스트 조합(서로 다른 @Import/@MockBean 등)도 많다.
+	// 기본 캐시 크기(32)보다 클래스 수가 많으면 캐시가 중간에 컨텍스트를 evict하면서 그 컨텍스트의
+	// Hibernate SessionFactory가 닫히며 ddl-auto: create-drop이 테이블을 드롭하는데, 같은 물리
+	// DB(localhost:5432)를 보는 다른 컨텍스트가 그 사이 테이블이 사라진 걸 보고 "relation ... does
+	// not exist"로 깨지는 레이스가 실제로 재현됐다.
+	//
+	// 처음엔 64까지 올렸다가 전체 테스트 실행 중 OutOfMemoryError로 테스트 JVM 자체가 죽는 걸
+	// 확인했다 — 캐시에 동시에 떠 있는 컨텍스트 수만큼(특히 전체 앱을 띄우는 @SpringBootTest 다수)
+	// 메모리를 그대로 더 먹는다. 40 + 아래 maxHeapSize로 절충한다 — evict 빈도를 어느 정도
+	// 줄이면서도 OOM을 피한다(완전히 없애지는 못한다 — 근본 해결은 아님, TODO.md 참고 필요).
+	systemProperty 'spring.test.context.cache.maxSize', '40'
+	maxHeapSize = '3g'
+	// 기본값(minimum-idle = maximum-pool-size, 10)이면 서로 다른 Spring 테스트 컨텍스트 조합마다
+	// 커넥션 풀이 즉시 10개씩 유휴 상태로 채워진다 — 캐시에 동시에 여러 컨텍스트가 떠 있으면 Postgres
+	// 기본 max_connections(100)에 쉽게 가까워진다. 풀 상한(maximum-pool-size)은 그대로 둬서
+	// (여기서 건드리지 않음 = 기본 10) 동시성 테스트(예: 20스레드 동시 구매)가 필요한 만큼은 그대로
+	// 늘어날 수 있게 하고, 평소 유휴로 들고 있는 커넥션 수만 줄인다. application-test.yaml은
+	// .gitignore 대상이라 여기(build.gradle)에 둬야 팀 전체에 적용된다.
+	systemProperty 'spring.datasource.hikari.minimum-idle', '1'
+}

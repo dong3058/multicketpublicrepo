@@ -1,0 +1,41 @@
+name: Supabase DB Backup
+
+on:
+  schedule:
+    - cron: "0 15 * * 6"    # 매주 토 UTC 15:00 = 일 KST 00:00
+  workflow_dispatch:        # 수동 실행 버튼
+
+jobs:
+  backup:
+    # ubuntu-latest가 새 버전으로 바뀌면 apt.postgresql.org 저장소·기본 도구가 늦게 따라와 깨질 수 있어 고정한다.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get install -y wget gnupg
+          # apt-key는 apt 3.0에서 빠졌다 — 키를 keyring 파일로 받아 저장소 줄의 signed-by로 지정한다.
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo wget -qO /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          sudo sh -c 'echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+
+      - name: Dump database
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          FILE="backup_$(TZ=Asia/Seoul date +%Y%m%d_%H%M%S).dump"
+          /usr/lib/postgresql/17/bin/pg_dump "$DATABASE_URL" \
+            --format=custom --no-owner --no-privileges \
+            --schema=public \
+            -f "$FILE"
+          echo "FILE=$FILE" >> $GITHUB_ENV
+
+      - name: Upload to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          aws s3 cp "$FILE" "s3://${{ secrets.R2_BUCKET }}/supabase/$FILE" \
+            --endpoint-url "https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"

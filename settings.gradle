@@ -1,0 +1,8 @@
+rootProject.name = 'demo'
+
+// 멀티 모듈 의존 방향(task.md):
+//   app ──▶ domain, infra
+//   infra ──▶ domain
+//   domain, infra ──▶ common
+//   common ──▶ (없음)
+include 'common', 'domain', 'infra', 'app'

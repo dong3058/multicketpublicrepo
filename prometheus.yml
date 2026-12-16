@@ -1,0 +1,22 @@
+# Prometheus 수집 설정. docker-compose.yml이 ./prometheus.yml로 마운트하며, 배포 때 서버의 같은 파일을 이 내용으로
+# 덮어쓴다(deploy.yml·productdeploy.yml) — 서버에서 직접 고치면 다음 배포 때 사라지므로 이 파일을 고친다.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+scrape_configs:
+  - job_name: 'spring-app'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['app:9091'] # 컨테이너로 분리된 환경이라 localhost대신 app이라는 컨테이너명을 입력
+        labels:
+          app: "prometheus"
+  - job_name: redis
+    static_configs:
+      - targets: ['redis-exporter:9121']
+  # RabbitMQ 브로커 지표(rabbitmq_prometheus 플러그인, 이미지에 기본 활성). 기본 경로(/metrics)는 모든 큐를 합친
+  # 값을 준다 — Grafana mulTicketMqGroup 알림(적체량·미확인 메시지·발행/소비 속도)이 이 합계를 쓴다.
+  # 같은 도커 네트워크라 15692 포트를 호스트에 공개하지 않아도 된다.
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ['rabbitmq:15692']

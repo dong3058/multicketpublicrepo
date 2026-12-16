@@ -1,0 +1,149 @@
+name: Deploy mulTicket Server to OCI (prod)
+ 
+# dev → master PR이 "머지"됐을 때 자동으로 실행된다.
+# (다른 브랜치에서 master로 온 PR, 머지 없이 닫힌 PR, master 직접 push에는 실행되지 않음)
+# 그 밖에 Actions 탭에서 수동 실행(workflow_dispatch)할 수 있다 — release/* 같은 브랜치로 master에 반영해 자동
+# 배포가 건너뛰어졌을 때 현재 master를 배포하는 용도다. 수동 실행도 master 브랜치를 골랐을 때만 돈다.
+# 대상 서버: OCI Oracle Linux (기본 사용자 opc)
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-and-push:
+    # 머지된 dev → master PR이거나, master에서 수동 실행했을 때만 실행 (deploy는 needs로 연결돼 있어 같이 건너뜀)
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'dev')
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+ 
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: master
+ 
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+ 
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew
+ 
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # OCI 인스턴스가 Ampere(arm64) 셰이프라 GitHub Actions 러너(amd64)에서 QEMU로 크로스 빌드해야
+      # 한다. dev(:latest, amd64)와 별도 태그(:prod)로 분리해서, prod 배포 때만 이 느린 크로스 빌드가
+      # 돌고 dev는 영향받지 않는다 — OCI 서버 .env에 DOCKER_IMAGE_TAG=prod를 설정해야 한다
+      # (docker-compose.yml 참고).
+      - name: "Build and Push Docker Image (arm64, prod 전용)"
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          no-cache: true
+          platforms: linux/arm64
+          tags: ${{ secrets.DOCKER_USERNAME }}/${{ secrets.DOCKER_IMAGE_NAME }}:prod
+ 
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+ 
+    steps:
+      # docker-compose.yml을 서버로 복사하려면 checkout이 필요하다
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: master
+ 
+      - name: Prepare directory on OCI
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.PRODUCT_SERVER_IP }}
+          username: ${{ secrets.PRODUCT_SERVER_USERNAME }}
+          key: ${{ secrets.PRODUCT_SSH_PRIVATE_KEY }}
+          script: |
+            mkdir -p ~/mulTicket
+ 
+      - name: Copy docker-compose.yml to OCI
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.PRODUCT_SERVER_IP }}
+          username: ${{ secrets.PRODUCT_SERVER_USERNAME }}
+          key: ${{ secrets.PRODUCT_SSH_PRIVATE_KEY }}
+          # grafana/provisioning(데이터소스·알림 규칙·슬랙 연락처)도 함께 보낸다 — docker-compose.yml이 마운트한다.
+          # prometheus.yml도 함께 보내 서버의 기존 파일을 덮어쓴다 — docker-compose.yml이 마운트한다.
+          source: ./docker-compose.yml,./grafana/provisioning,./prometheus.yml
+          target: ~/mulTicket/
+ 
+      - name: Deploy to OCI
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.PRODUCT_SERVER_IP }}
+          username: ${{ secrets.PRODUCT_SERVER_USERNAME }}
+          key: ${{ secrets.PRODUCT_SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+ 
+            # Docker 설치 확인 (Oracle Linux: dnf + Docker 공식 CentOS 저장소)
+            if ! command -v docker &>/dev/null || ! sudo docker info &>/dev/null; then
+              # 기본 설치된 podman/buildah와 충돌하므로 제거
+              sudo dnf remove -y podman buildah runc || true
+              sudo dnf install -y dnf-utils
+              sudo dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+              sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+              sudo systemctl enable --now docker
+              sudo usermod -aG docker "$USER"
+            fi
+ 
+            # Docker Compose 플러그인 설치 확인
+            if ! sudo docker compose version &>/dev/null; then
+              sudo dnf install -y docker-compose-plugin
+            fi
+ 
+            # 네트워크 생성 (없으면 생성, 있으면 무시)
+            sudo docker network create mulTicket-network || true
+ 
+            cd ~/mulTicket
+ 
+            # DockerHub 로그인 (pull과 같은 사용자(root)로 로그인해야 인증이 적용됨)
+            echo "${{ secrets.DOCKER_PASSWORD }}" | sudo docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
+ 
+            # 최신 앱 이미지만 pull (내려받은 뒤에 교체해서 다운타임 최소화)
+            sudo docker compose pull app
+
+            # redis, rabbitmq는 배포 때 재시작하지 않는다 — redis엔 볼륨이 없어서 재생성하면 로그인
+            # 세션·토큰 블랙리스트·락·캐시가 전부 비워지고, rabbitmq는 처리 중인 메시지 소비가 끊긴다.
+            # --no-recreate: 아직 없을 때(최초 배포)만 만들고, 이미 있으면 설정·이미지가 바뀌어도 건드리지 않는다.
+            # 두 서비스의 설정·이미지를 바꿔야 할 때는 서버에서 직접 재생성한다.
+            sudo docker compose up -d --no-recreate redis rabbitmq
+
+            # 앱은 매번 재생성하고, 나머지 모니터링 서비스(redis-exporter, prometheus, grafana)는 설정이
+            # 바뀐 경우에만 재생성한다. --no-deps로 depends_on 때문에 redis/rabbitmq가 딸려오지 않게 한다.
+            sudo docker compose up -d --no-deps --force-recreate app
+            sudo docker compose up -d --no-deps --remove-orphans redis-exporter prometheus grafana
+            # 알림 규칙 파일(grafana/provisioning)만 바뀌면 컨테이너 설정은 그대로라 위 명령이 재생성하지 않는다 —
+            # 파일 등록은 기동 때만 읽으므로 재시작해 반영한다.
+            sudo docker compose restart grafana
+            # prometheus.yml도 내용만 바뀌면 컨테이너가 재생성되지 않으므로 재시작해 다시 읽게 한다.
+            sudo docker compose restart prometheus
+ 
+            # 미사용 이미지 정리
+            sudo docker image prune -f
+ 
+            echo "Deployment completed successfully!"

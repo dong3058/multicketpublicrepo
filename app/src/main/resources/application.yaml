@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: demo
+  profiles:
+    active: dev
+
+oauth2:
+  redirect-url: http://localhost:5173/oauth2/callback
+slack:
+  webHookUrl: ${SLACK_WEBHOOK_URL}

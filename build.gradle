@@ -1,0 +1,55 @@
+// 루트 프로젝트는 소스 없이 모듈 공통 빌드 설정만 둔다. 모듈별 의존은 각 모듈의 build.gradle 참고.
+plugins {
+	id 'org.springframework.boot' version '3.4.3' apply false
+	id 'io.spring.dependency-management' version '1.1.7' apply false
+	id "io.sentry.jvm.gradle" version "6.13.0" apply false
+}
+
+subprojects {
+	apply plugin: 'java-library'
+	apply plugin: 'io.spring.dependency-management'
+
+	group = 'com.yeogong'
+	version = '0.0.1-SNAPSHOT'
+
+	java {
+		toolchain {
+			languageVersion = JavaLanguageVersion.of(21)
+		}
+	}
+
+	repositories {
+		mavenCentral()
+	}
+
+	dependencyManagement {
+		imports {
+			mavenBom org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES
+			// awssdk 모듈 버전은 spring-cloud-aws BOM이 관리한다 — s3만 구버전으로 고정하면 sdk-core/regions/
+			// endpoints-spi 등 나머지 awssdk 모듈과 버전이 어긋나 ClientEndpointProvider NPE가 난다.
+			mavenBom 'io.awspring.cloud:spring-cloud-aws-dependencies:3.3.0'
+		}
+	}
+
+	dependencies {
+		compileOnly 'org.projectlombok:lombok'
+		annotationProcessor 'org.projectlombok:lombok'
+		testCompileOnly 'org.projectlombok:lombok'
+		testAnnotationProcessor 'org.projectlombok:lombok'
+
+		testImplementation 'org.springframework.boot:spring-boot-starter-test'
+		testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	}
+
+	tasks.withType(JavaCompile).configureEach {
+		options.encoding = 'UTF-8'
+		// Spring Boot Gradle 플러그인은 자기가 적용된 모듈(app)에만 -parameters를 붙인다. domain·infra·common의 빈도
+		// 생성자/메서드 파라미터 이름으로 같은 타입 빈을 골라야 하므로(예: RedisConfig의 redisConnectionFactory vs
+		// jedisConnectionFactory) 모든 모듈에 붙인다 — 빠지면 NoUniqueBeanDefinitionException으로 컨텍스트가 뜨지 않는다.
+		options.compilerArgs << '-parameters'
+	}
+
+	tasks.named('test') {
+		useJUnitPlatform()
+	}
+}

@@ -1,0 +1,32 @@
+// 도메인 모듈 — 엔티티와 그 엔티티에 대한 기능(저장소, 서비스, 상태 머신)을 둔다. DB 스키마(Liquibase)도 여기 있다.
+// common만 의존한다. 외부 연결(PG, Redis, MQ, 메일, 저장소, 푸시, 외부 API)이 필요하면 port 인터페이스를
+// 이 모듈에 정의하고, 구현은 infra 모듈이 한다 — 그래서 외부 SDK 라이브러리를 여기에 선언하지 않는다.
+dependencies {
+	api project(':common')
+
+	api 'org.springframework.boot:spring-boot-starter-data-jpa'
+	api 'org.springframework.boot:spring-boot-starter-aop'
+	api 'com.querydsl:querydsl-jpa:5.0.0:jakarta'
+	annotationProcessor "com.querydsl:querydsl-apt:${dependencyManagement.importedProperties['querydsl.version']}:jakarta"
+	annotationProcessor "jakarta.annotation:jakarta.annotation-api"
+	annotationProcessor "jakarta.persistence:jakarta.persistence-api"
+
+	api 'org.springframework.statemachine:spring-statemachine-core:3.2.0'
+	// 인메모리 L1 캐시·회원 단위 락(외부 연결 아님)
+	api 'com.github.ben-manes.caffeine:caffeine'
+	api 'com.fasterxml.jackson.dataformat:jackson-dataformat-xml'
+}
+
+def querydslDir = "src/main/generated"
+
+sourceSets {
+	main.java.srcDir querydslDir
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.getGeneratedSourceOutputDirectory().set(file(querydslDir))
+}
+
+clean.doLast {
+	file(querydslDir).deleteDir()
+}
