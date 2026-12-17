@@ -1,0 +1,12 @@
+# 알림 라우팅 정책(기본 연락처·그룹핑·타이밍). UI(Alerting → Notification policies)에서 설정한 값을 그대로 옮겨
+# 코드로 관리한다. 개별 규칙(rules.yml)이 notification_settings.receiver로 연락처를 직접 지정하면 이 트리를
+# 타지 않지만, 그 설정이 없는 규칙의 기본값과 그룹핑·타이밍은 여기서 정해진다.
+apiVersion: 1
+
+policies:
+  - orgId: 1
+    receiver: slack contact point
+    group_by: ['grafana_folder']
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

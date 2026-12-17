@@ -6,6 +6,7 @@
 --          예전 오픈런 예약 변경·요일 스케줄 테이블(open_run_schedule, open_run_schedule_change,
 --          amount_change, ticket_info_change, discount_change)은 코드에서 더 이상 쓰지 않지만 여기서 지우지 않는다 —
 --          남은 데이터 확인 후 별도 changeset으로 지운다 — `120-drop-legacy-open-run-tables.sql`에서 삭제함.
+-- validCheckSum: 9:056715dbbfbe42d3c667f22883d433a7
 CREATE TABLE IF NOT EXISTS performance_season (
     id               BIGSERIAL PRIMARY KEY,
     performance_id   BIGINT    NOT NULL REFERENCES performance(id),

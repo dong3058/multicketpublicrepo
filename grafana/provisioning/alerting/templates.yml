@@ -1,0 +1,25 @@
+# contact-points.yml의 슬랙 연락처가 쓰는 알림 메시지 템플릿(slack.compact.title/text).
+# UI(Alerting → Contact points → Notification Templates)에서 만든 내용을 그대로 옮겨 코드로 관리한다.
+apiVersion: 1
+
+templates:
+  - orgId: 1
+    name: slack-template-group
+    template: |
+      {{ define "slack.compact.title" }}
+      {{- if gt (len .Alerts.Firing) 0 }}🔴 [FIRING:{{ len .Alerts.Firing }}]{{ else }}✅ [RESOLVED]{{ end }} {{ .CommonLabels.alertname }}
+      {{- end }}
+
+      {{ define "slack.compact.text" }}
+      {{- range .Alerts.Firing }}
+      🔴 *{{ .Labels.alertname }}* [{{ .Labels.severity }}]
+      {{ with .Annotations.summary }}{{ . }}
+      {{ end }}값: {{ template "__text_values_list" . }}
+      발생: {{ .StartsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }} KST
+      {{ end }}
+      {{- range .Alerts.Resolved }}
+      ✅ *{{ .Labels.alertname }}* 해제
+      발생: {{ .StartsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }} KST
+      해제: {{ .EndsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }} KST
+      {{ end }}
+      {{- end }}

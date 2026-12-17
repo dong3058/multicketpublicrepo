@@ -11,6 +11,7 @@
 --          NULL끼리 서로 다른 값으로 취급해 충돌하지 않으므로 문제 없다. 주된 방어선은 Reader
 --          쿼리의 NOT EXISTS 필터(재시작 시 이미 처리된 주문을 애초에 다시 안 뽑음)이고, 이 제약은
 --          그 필터를 우회하는 예기치 못한 경로에 대한 2차 방어선이다.
+-- validCheckSum: 9:fbd9c8c9191415c544618046f1c1a035
 ALTER TABLE kopis_outbound_item ADD COLUMN IF NOT EXISTS ticket_innb VARCHAR(50);
 ALTER TABLE kopis_outbound_item ADD COLUMN IF NOT EXISTS event_type VARCHAR(1);
 ALTER TABLE kopis_outbound_item ADD CONSTRAINT uq_kopis_outbound_item_ticket_innb

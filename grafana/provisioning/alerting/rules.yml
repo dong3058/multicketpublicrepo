@@ -64,8 +64,7 @@ groups:
       description: 서버 메모리 사용량이 80%를 넘었습니다.
       summary: 메모리알람
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: cg102su4eoohsa
     title: dbConnectionAlert
     condition: C
@@ -122,8 +121,7 @@ groups:
       description: db커넥션 고갈위험 감지.
       summary: db커넥션 관련 알람
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: cg102w57netj4c
     title: errorLogIncreaseAlert
     condition: C
@@ -175,8 +173,7 @@ groups:
       description: 서버의 에러로그가 급증하였습니다.
       summary: 에러 로그알람
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: fg102y6xo0zk0f
     title: redismemoryAlert
     condition: C
@@ -229,8 +226,7 @@ groups:
       description: 쓰기메모리가 80%비율을 돌파했습니다.
       summary: 레디스 쓰기 메모리알람
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: fg10319s8ba4ge
     title: rabbitmqRejectedMsgAlert
     condition: C
@@ -282,8 +278,7 @@ groups:
       description: 재시도 실패로 dlq로향하는 메시지갯수가 급증했습니다.
       summary: mq서비스 dlq메시지 전송알림
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: cg1033f9sf3lsd
     title: mq메시지 발생실패 알람
     condition: C
@@ -335,8 +330,7 @@ groups:
       description: 메시지 발생실패가 급증했습니다.
       summary: mq메시지 발생실패 알람
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: dg6rplpir0v0gf
     title: threadAlert
     condition: C
@@ -389,8 +383,7 @@ groups:
       description: 활성 스레드수가 80%를 도달하거나 넘었습니다.
       summary: 활성 스레드 갯수 경보
     isPaused: true
-    notification_settings:
-      receiver: slack contact point
+
 - orgId: 1
   name: mulTicketMqGroup
   folder: mulTicket
@@ -448,8 +441,7 @@ groups:
       description: 소비 대기 메시지가 1000건을 넘었습니다. 컨슈머 처리량이 유입을 못 따라가고 있습니다.
       summary: mq 큐 적체
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: mq-ready-growth
     title: rabbitmqReadyGrowthAlert
     condition: C
@@ -505,8 +497,7 @@ groups:
       description: 소비 대기 메시지가 100건을 넘은 채 계속 늘고 있습니다.
       summary: mq 큐 적체 증가 추세
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: mq-unacked-stuck
     title: rabbitmqUnackedStuckAlert
     condition: C
@@ -562,8 +553,7 @@ groups:
       description: 컨슈머가 가져간 메시지를 5분 넘게 ack하지 못하고 있습니다(외부 API 지연·DB 락·무한 루프 의심).
       summary: mq 처리 중 메시지 정체
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: mq-publish-over-ack
     title: rabbitmqPublishOverAckAlert
     condition: C
@@ -618,8 +608,7 @@ groups:
       description: 발행 속도가 소비(ack) 속도보다 초당 1건 넘게 빠른 상태가 3분 이상 이어집니다.
       summary: mq 발행·소비 속도 역전
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
   - uid: mq-scrape-down
     title: rabbitmqScrapeDownAlert
     condition: C
@@ -672,5 +661,4 @@ groups:
       description: Prometheus가 RabbitMQ 지표(15692)를 수집하지 못하고 있습니다. mq 알림이 동작하지 않습니다.
       summary: mq 지표 수집 중단
     isPaused: false
-    notification_settings:
-      receiver: slack contact point
+
