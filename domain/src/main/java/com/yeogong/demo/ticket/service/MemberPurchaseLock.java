@@ -21,8 +21,9 @@ import java.util.function.Supplier;
  * 인덱스로 표현할 수 없어 애플리케이션 락으로 바꿨다.</p>
  *
  * <p><b>단일 인스턴스 전제</b> — 락이 JVM 메모리에만 있으므로 앱 인스턴스가 2대 이상이면 서로 다른 인스턴스로
- * 들어온 같은 회원의 요청은 막지 못한다. 인스턴스를 늘리기 전에 Redisson 분산락({@code @DistributedLock})으로
- * 바꿔야 한다(TODO.md 참고).</p>
+ * 들어온 같은 회원의 요청은 막지 못한다(DB 유니크 인덱스 {@code uq_orders_member_ticket_date_active}는
+ * changelog 098에서 제거돼 DB 차원의 방어선도 없다). 인스턴스를 늘리기 전에 Redisson
+ * 분산락({@code @DistributedLock}, 회원 id 키, 트랜잭션 바깥)으로 바꿔야 한다.</p>
  *
  * <p><b>락 범위는 트랜잭션 커밋보다 넓어야 한다</b> — 락이 커밋 전에 풀리면 다음 요청이 아직 커밋되지 않은
  * 주문을 못 보고 누적 매수를 적게 센다. 호출부({@link TicketPurchaseService#purchase})에는 트랜잭션이 없고,

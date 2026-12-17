@@ -1,120 +1,154 @@
 # 지역/국가 관련 Enum 관계도
 
-국내 공연(KOPIS)과 해외 공연(Ticketmaster)은 "지역/국가"를 나타내는 enum을 각각 독립적으로 갖고
-있는데, 둘 다 **원본 세분 값 → 그룹핑용 필터 값**이라는 동일한 2단 구조를 따른다. 이 문서는 그
-두 체계와, 서로 대응되는 지점·대응되지 않는 지점(비일관성)을 정리한다.
+> 관련 코드: `performance.dto.Area`/`Region`(국내), `performance.overseas.domain.CountryCode`/`CountryTag`(해외), `favorite.PerformanceType`(두 체계 중 어느 쪽인지 판별)
 
-관련 클래스는 전부 4개뿐이다 — `performance.dto.Area`/`Region`(국내),
-`performance.overseas.domain.CountryCode`/`CountryTag`(해외). `favorite.PerformanceType`
-(PERFORMANCE/OVERSEA)이 두 체계 중 어느 쪽을 볼지 결정하는 공통 판별자 역할을 한다.
+## 개요
+
+| 항목 | 값 |
+|---|---|
+| 국내 세분 값 | `Area` — 18개 지역 + `ETC` = 19개 |
+| 국내 필터 값 | `Region` — 16개 지역 + `ETC` = 17개 |
+| 해외 세분 값 | `CountryCode` — 83개 국가 + `EU`(가상) + `ETC`(가상) = 85개 |
+| 해외 필터 값 | `CountryTag` — `US`/`GB`/`EU`/`ETC` 4개 고정 |
+| 공통 구조 | 세분 값(원본 보존) → 필터 값(화면 노출)으로 2단 분리. 세분 값 매핑만 고치면 필터 값 쪽 스키마·API 계약은 그대로 유지됨 |
+| 국내/해외 판별자 | `favorite.PerformanceType`(`PERFORMANCE`/`OVERSEA`) — 즐겨찾기·자동완성이 두 체계 중 어느 쪽을 볼지 결정 |
 
 ## 한눈에 비교
 
 | | 국내 (KOPIS) | 해외 (Ticketmaster) |
 |---|---|---|
-| 원본 세분 값 | `Area` — KOPIS 행정구역 17개 + `ETC` = 18개 (대학로는 지역이 아니라 장르 `GenreType.DAEHAKRO`) | `CountryCode` — ISO 국가 약 80개 + `EU`(가상 그룹 코드) + `ETC` = 82개 |
-| 필터 값 | `Region` — 시/도 단위 16개(광주·전남만 `GWANGJU_JEONNAM` 하나로 통합) + `ETC` = 17개. Area와 거의 1:1(task.md 추가 지시 1번으로 8개 광역권 묶음에서 이 구조로 재구성됨 — 아래 "변경 이력" 참고) | `CountryTag` — `US`/`GB`/`EU`/`ETC` (4개, 여전히 굵은 4구간 그룹핑) |
-| 세분 → 그룹 변환 | `Region.from(Area area)` (static) | `CountryTag.from(CountryCode code)` (static) |
-| 외부 원시값 → 세분 값 매핑 | `Area.fromKoreanName(String)`(모르면 예외) / `Area.resolveFromKoreanName(String)`(모르면 `ETC` 폴백 + 경고 로그) | `CountryCode.fromCode(String)`(모르면 `null`, 예외 없음) |
-| 엔티티에 저장되는 컬럼 | `Performance.area` + `Performance.region` (둘 다 컬럼, region은 area로부터 파생돼 함께 저장) | `OverseaPerformance.country` + `OverseaPerformance.countryTag` (동일 패턴) |
+| 세분 값 enum | `Area` — KOPIS 행정구역 18개(`GWANGJU`/`JEONNAM`/`JEONNAM_GWANGJU` 3개가 별도 값) + `ETC` | `CountryCode` — ISO 국가 83개 + `EU`(가상 그룹) + `ETC` |
+| 필터 값 enum | `Region` — 시/도 단위 16개(`GWANGJU_JEONNAM` 하나가 `Area` 3개를 묶음) + `ETC` | `CountryTag` — `US`/`GB`/`EU`/`ETC` 4개(굵은 그룹핑 유지) |
+| 세분 → 그룹 변환 | `Region.from(Area)` (static) | `CountryTag.from(CountryCode)` (static) |
+| 역변환 | `Region.toArea()` — `GWANGJU_JEONNAM`만 대표값 `Area.GWANGJU`로 고정, 나머지는 `valueOf` | 없음(`CountryTag`→`CountryCode` 역변환 메서드 없음) |
+| 외부 원시값 → 세분 값 | `Area.fromKoreanName(String)` 불일치 시 예외(단 입력이 `null`이면 예외 없이 `ETC`) / `Area.resolveFromKoreanName(String)` 예외를 잡아 `ETC`+경고 로그(배치 수집 경로는 항상 이쪽 사용) | `CountryCode.fromCode(String)` 불일치·`null`·공백 모두 예외 없이 `null` 반환 — "엄격 버전" 없음 |
+| 모르는 값의 최종 저장값 | `ETC`(배치가 항상 `resolveFromKoreanName` 사용) | `null` — `TicketmasterDetailItemProcessor`가 `CountryCode.fromCode()` 결과를 그대로 넘기고, `CountryTag.from(null)`도 `null` 반환 |
+| 엔티티 저장 컬럼 | `Performance.area` + `Performance.region`(area로부터 파생돼 함께 저장) | `OverseaPerformance.country` + `OverseaPerformance.countryTag`(동일 패턴, 둘 다 nullable) |
 | 목록 조회 필터 파라미터 | `PerformancePageRequest.region: Region` | `OverseaPageRequest.countryTag: CountryTag` |
-| 검색 키워드 시스템(`KeywordType`) | 대학로 전용 타입 없음 — `GENRE` 키워드의 `DAEHAKRO`(조회는 `genre=DAEHAKRO`) | `OVERSEA` — `CountryTag.values()` 4개 전부 저장 |
-| 자동완성(Redis, `AutoCompleteData`) | 필드 없음 — 국내 문서는 지역 값을 안 실음 | `countryTag: CountryTag` 필드로 실림 |
-| 관리자 조회용 목록 API | 없음 (Area/Region enum 값 자체를 그대로 노출하는 별도 엔드포인트가 없다) | `CountryCodeResponse` — 국가 코드 전체 목록을 관리자 화면에 내려주는 응답 DTO 존재 |
+| 검색 키워드(`KeywordType`) | 전용 타입 없음 — `GENRE` 키워드의 `DAEHAKRO`(조회는 `genre=DAEHAKRO`) | `OVERSEA` — `SearchKeywordInitializer`가 `CountryTag.values()` 4개 전부 시드 |
+| 자동완성(`AutoCompleteData`) | 지역 필드 없음 | `countryTag: CountryTag` 필드로 실림(국내 문서는 항상 `null`) |
+| 관리자 조회용 값 목록 API | 없음(Swagger enum 스키마로만 노출) | `CountryCodeResponse` — 국가 코드 전체 목록 응답 DTO 존재 |
+| `Area`/`Region` 외 다른 테이블 적용 | `member.region`/`order_member_snapshot.region`/`user_log.region` — 전부 `Region` 체계, `area` 원본 보존 컬럼은 `Performance`에만 있음 | 없음(`country`/`countryTag`는 `OverseaPerformance`에만 존재) |
 
-## 관계도
-
-```mermaid
-graph TD
-    subgraph domestic["국내 공연 (KOPIS)"]
-        KOPIS["KOPIS API 응답<br/>한글 지역명 (예: '서울특별시')"]
-        KOPIS -->|"Area.resolveFromKoreanName()<br/>모르면 ETC 폴백 + 경고 로그"| Area["Area (18개)<br/>SEOUL·BUSAN·...·ETC"]
-        Area -->|"Region.from(area)"| Region["Region (17개)<br/>SEOUL·BUSAN·...·GWANGJU_JEONNAM(통합)·...·ETC"]
-        Area --> PerfArea["Performance.area 컬럼"]
-        Region --> PerfRegion["Performance.region 컬럼<br/>(area로부터 파생돼 함께 저장)"]
-        Region --> PPR["PerformancePageRequest.region<br/>(목록 필터 파라미터)"]
-    end
-
-    subgraph overseas["해외 공연 (Ticketmaster)"]
-        TM["Ticketmaster API 응답<br/>ISO country code (예: 'US')"]
-        TM -->|"CountryCode.fromCode()<br/>모르면 null(예외 없음)"| CC["CountryCode (약 80개)<br/>US·GB·DE·...·EU(가상)·ETC"]
-        CC -->|"CountryTag.from(code)"| CT["CountryTag (4개)<br/>US·GB·EU·ETC"]
-        CC --> OPCountry["OverseaPerformance.country 컬럼"]
-        CT --> OPTag["OverseaPerformance.countryTag 컬럼<br/>(country로부터 파생돼 함께 저장)"]
-        CT --> OPR["OverseaPageRequest.countryTag<br/>(목록 필터 파라미터)"]
-        CT --> KW2["KeywordType.OVERSEA<br/>(US/GB/EU/ETC 전부)"]
-        CT --> ACD["AutoCompleteData.countryTag<br/>(자동완성 문서 필드)"]
-    end
-
-    PT["favorite.PerformanceType<br/>PERFORMANCE / OVERSEA"] -.공통 판별자 — 즐겨찾기·자동완성이<br/>둘 중 어느 체계를 볼지 결정.-> domestic
-    PT -.-> overseas
-```
-
-## 왜 이런 2단 구조인가
-
-두 체계 다 "데이터 원산지 그대로의 세분 값"과 "사람이 목록 화면에서 고를 수 있는 필터 값"을 분리해
-둔 것이다. `Area`/`CountryCode`는 KOPIS·Ticketmaster가 실제로 내려주는 값을 그대로 보존해서 원본
-데이터 손실 없이 저장하는 역할이고, `Region`/`CountryTag`는 그걸 필터 UI에 노출하는 값이다. 세분
-값 하나가 바뀌어도(`Area.from(area)`/`CountryTag.from(code)`의 매핑 분기만 고치면) 필터 값 쪽
-스키마·API 계약은 그대로 유지된다.
-
-다만 두 체계가 "얼마나 뭉치는지"는 서로 다르다 — `CountryTag`는 여전히 82개 `CountryCode`를 4개
-굵은 그룹(US/GB/EU/ETC)으로 뭉치는 반면, `Region`은 아래 변경 이력 이후로는 `Area`와 광주·전남
-한 쌍만 빼고 거의 1:1이다. 즉 국내는 "그룹핑"보다는 "표시 이름을 필터 계약과 분리해 두는 계층"에
-더 가까운 셈이다.
-
-### 변경 이력 — Region이 8개 광역권에서 시/도 단위로 바뀜 (task.md 추가 지시 1번)
-
-이 문서를 처음 작성할 때는 `Region`이 `CAPITAL`/`CHUNGCHEONG`/`YEONGNAM`/`HONAM`(+ `GANGWON`/
-`JEJU`/`DAEHAKRO`/`ETC`) 8개 광역권으로 여러 시/도를 묶는 진짜 "그룹핑" 값이었다. 이후 개별
-시/도 단위로 필터링해야 하는 요구가 생겨, `Region` 값 자체를 `Area`와 거의 1:1로 재구성했다 —
-유일한 예외가 `GWANGJU_JEONNAM`(광주광역시+전라남도 통합, 지리적으로 광주가 전남에 둘러싸여
-있어 둘을 분리해 보여줄 실익이 적다는 판단)이다. 결과적으로 시/도 16개 + `DAEHAKRO` + `ETC` =
-18개였고, 이후 대학로를 장르(`GenreType.DAEHAKRO`)로 합치며 `DAEHAKRO`를 빼 17개가 됐다
-(094 changelog가 대학로 장르를 붙이고, 공연 지역은 기동 시 백필이 다시 채운다 — 아래 흐름).
+## 1. 국내 — `Area` → `Region` 흐름
 
 ```
-앱 기동 (ApplicationRunner)
+KOPIS 응답 (한글 지역명, 예: '서울특별시')
+        │
+        ▼
+Area.resolveFromKoreanName(한글명)         ← 배치 수집 경로(bulkInsert 등)는 항상 이 버전 사용
+  ├─ 일치 → Area(19개 중 1)
+  └─ 불일치 → Area.ETC + warn 로그
+        │
+        ▼
+Performance.applyArea(area)
+  ├─ this.area = area                     ← KOPIS 원본 세분값 보존(이 필드만 보존 목적)
+  └─ this.region = Region.from(area)      ← 필터용 값으로 파생
+        │
+        ├─▶ Performance.area 컬럼
+        └─▶ Performance.region 컬럼 ──▶ PerformancePageRequest.region 필터
+                                     ──▶ FavoriteRepositoryAdvance region 필터
+```
+
+| `Region.from(Area)` 분기 | 결과 |
+|---|---|
+| `GWANGJU` / `JEONNAM` / `JEONNAM_GWANGJU` | `GWANGJU_JEONNAM` |
+| `null` | `ETC` |
+| 그 외 17개 | 같은 이름의 `Region` 값(1:1) |
+
+**관련 컴포넌트**
+- `Area.resolveFromKoreanName` — KOPIS 미지원 지역명을 배치 전체 실패 대신 `ETC`로 흡수
+- `Performance.applyArea` — `area`/`region` 두 컬럼을 한 번에 채우는 유일한 진입점
+
+## 2. 해외 — `CountryCode` → `CountryTag` 흐름
+
+```
+Ticketmaster 응답 (ISO country code, 예: 'US')
+        │
+        ▼
+CountryCode.fromCode(코드)
+  ├─ 일치 → CountryCode(85개 중 1)
+  └─ 불일치/null/공백 → null                 ← 예외 없음, ETC 폴백 없음
+        │
+        ▼
+new OverseaPerformance(..., country, ...)
+  ├─ this.country = country                    ← null이면 null 그대로 저장
+  └─ this.countryTag = CountryTag.from(country) ← country가 null이면 countryTag도 null
+        │
+        ├─▶ OverseaPerformance.country 컬럼(nullable)
+        └─▶ OverseaPerformance.countryTag 컬럼(nullable) ──▶ OverseaPageRequest.countryTag 필터
+                                                           ──▶ KeywordType.OVERSEA 키워드(4개 시드)
+                                                           ──▶ AutoCompleteData.countryTag 필드
+```
+
+| `CountryTag.from(CountryCode)` 분기 | 결과 |
+|---|---|
+| `null` | `null` |
+| `US` | `US` |
+| `GB` | `GB` |
+| `EU_COUNTRIES`(`DE`/`IE`/`DK`/`BE`/`PL`/`CZ`/`AT`, 7개) | `EU` |
+| 그 외(74개) | `ETC` |
+
+**관련 컴포넌트**
+- `TicketmasterDetailItemProcessor` — `CountryCode.fromCode()`의 `null`을 치환 없이 그대로 `OverseaPerformance` 생성자에 전달
+- `CountryCodeResponse` — 관리자 화면에 `CountryCode` 전체 목록을 내려주는 응답 DTO(국내 대응 API 없음)
+
+## 3. 대학로 지역 백필 (일회성, 현재 비활성)
+
+```
+앱 기동 (ApplicationRunner)   ※ @Component 주석 처리 — 대상 소진으로 현재 비활성
         │
         ▼
 DaehakroAreaBackfillRunner.run()
-  JDBC: SELECT id, kopis_id FROM performance WHERE area/region = 'DAEHAKRO'
+  JDBC: SELECT id, kopis_id FROM performance WHERE area = 'DAEHAKRO' OR region = 'DAEHAKRO'
   └─ 대상 없음 → 즉시 종료
         │
         ▼ 대상마다
-  ├─ kopis_id 없음(창작자 공연) → SEOUL
-  ├─ KOPIS 상세 /pblprfr/{kopisId} (KopisApiRateLimiter) → Area.resolveFromKoreanName(area)
-  └─ 상세 조회 실패 → ETC (다음 수집 때 fillAreaIfUnknown()이 다시 채움)
+  ├─ kopis_id 없음(창작자 공연) → Area.SEOUL
+  ├─ KOPIS 상세 /pblprfr/{kopisId} 조회 성공 → Area.resolveFromKoreanName(상세 area)
+  │    상세 area 없음/빈 값 → Area.ETC
+  └─ 상세 조회 실패(예외) → Area.ETC
         │
         ▼
-  JDBC: UPDATE performance SET area, region = Region.from(area)
+  JDBC: UPDATE performance SET area=?, region=Region.from(area) WHERE id=?
 ```
 
-- `DaehakroAreaBackfillRunner` — enum으로 못 읽는 옛 DAEHAKRO 지역을 JDBC로 찾아 KOPIS 상세 지역으로 다시 채우는 일회성 백필
+**관련 컴포넌트**
+- `DaehakroAreaBackfillRunner` — `094-move-daehakro-from-region-to-genre.sql`이 대학로를 장르로 옮긴 뒤, `DAEHAKRO`로 남은 지역값을 KOPIS 상세로 재조회해 채우는 일회성 백필. 대상을 모두 처리한 뒤 `@Component`를 주석 처리해 비활성화됨
 
-기존 8개 값(`CAPITAL` 등)은 더 이상 존재하지 않는 breaking change라, `performance.region`
-컬럼에 남아있던 옛 값은 `079-remap-region-to-province-level.sql`이 같은 행의 `area` 값을 기준으로
-`Region.from(Area)`와 동일한 규칙으로 재계산해 백필했다(041번 changelog가 area/region 값을
-한글→영문으로 바꿀 때와 같은 방식). `PerformancePageRequest.region`/`AdminPerformanceListRequest.
-region`/`FavoriteRepositoryAdvance`의 region 필터 파라미터를 쓰는 클라이언트는 새 값 체계에
-맞춰 함께 갱신되어야 한다.
+## 데이터 모델
 
-## 대응되지 않는 지점 (비일관성)
+| 테이블.컬럼 | 값 enum | 비고 |
+|---|---|---|
+| `performance.area` | `Area` | KOPIS 원본 세분값을 보존하는 유일한 컬럼 |
+| `performance.region` | `Region` | `area`로부터 파생, 목록 필터용 |
+| `member.region` | `Region` | 회원 선호 지역. `079` changelog에서 컬럼명을 `area`→`region`으로 바꾸고 값도 재계산 |
+| `order_member_snapshot.region` | `Region` | 주문 시점 회원 스냅샷, 상동 |
+| `user_log.region` | `Region` | 행동 로그, 상동. `meta_data` JSON의 `filterRegion`/`performanceRegion` 값도 같은 체계 |
+| `oversea_performance.country` | `CountryCode` | nullable |
+| `oversea_performance.country_tag` | `CountryTag` | nullable, `country`로부터 파생 |
 
-같은 패턴을 두 번 독립적으로 구현하다 보니 세부 구현이 완전히 대칭은 아니다 — 이번 정리에서
-발견됐지만 이번 세션의 task.md 범위(4번, `Area.resolveFromKoreanName` 중복 제거) 밖이라 코드는
-건드리지 않았고 기록만 남긴다.
+## 관련 파일 목록
 
-- **모르는 값 처리 방식이 다르다**: `Area`는 "예외를 던지는 엄격한 버전(`fromKoreanName`)"과
-  "ETC로 폴백하는 관대한 버전(`resolveFromKoreanName`)"을 나눠 두고 배치 수집 경로
-  (`Performance.updatePerformanceIfExist`, `PerformanceJdbcRepository.bulkInsert`)는 항상 후자를
-  쓰는 반면, `CountryCode.fromCode()`는 애초에 예외를 던지지 않고 항상 `null`을 반환한다 — 즉
-  해외 쪽엔 "엄격한 버전"이 없다. `TicketmasterDetailItemProcessor`가 `null`을 그대로
-  `OverseaPerformance.country`에 넘기는지, 별도로 `ETC`로 치환하는지는 이 문서 작성 시점에
-  확인하지 않았다.
-- **관리자용 값 목록 조회 API 유무가 다르다**: 해외는 `CountryCodeResponse`로 전체 국가 코드
-  목록을 관리자 화면에 내려주는 응답 DTO가 있는데, 국내는 `Area`/`Region` enum 값 자체를 그대로
-  노출하는 대응 엔드포인트가 없다(Swagger의 enum 스키마로만 노출됨).
-- **자동완성 문서에 실리는 필드가 다르다**: `AutoCompleteData`는 해외 공연 문서에는
-  `countryTag`를 싣지만 국내 공연 문서에는 지역 관련 필드를 아예 싣지 않는다 — 자동완성 결과를
-  지역/국가로 다시 필터링하려는 시도가 생긴다면 국내 쪽엔 필드 추가가 먼저 필요하다.
+| 파일 | 역할 |
+|---|---|
+| `performance/dto/Area.java` | 국내 세분 값(19개), `fromKoreanName`/`resolveFromKoreanName` |
+| `performance/dto/Region.java` | 국내 필터 값(17개), `from(Area)`/`toArea()` |
+| `performance/Performance.java` | `area`/`region` 컬럼, `applyArea()` |
+| `performance/dto/request/PerformancePageRequest.java` | 목록 조회 `region` 필터 파라미터 |
+| `performance/overseas/domain/CountryCode.java` | 해외 세분 값(85개), `fromCode`/`fromCountryName`/`fromJson` |
+| `performance/overseas/domain/CountryTag.java` | 해외 필터 값(4개), `from(CountryCode)` |
+| `performance/overseas/domain/OverseaPerformance.java` | `country`/`countryTag` 컬럼 |
+| `performance/overseas/dto/OverseaPageRequest.java` | 목록 조회 `countryTag` 필터 파라미터 |
+| `performance/overseas/dto/CountryCodeResponse.java` | 관리자용 국가 코드 전체 목록 응답 |
+| `app/.../performance/overseas/batch/TicketmasterDetailItemProcessor.java` | Ticketmaster 상세 처리, `CountryCode.fromCode()` 결과를 그대로 저장 |
+| `app/.../performance/batch/DaehakroAreaBackfillRunner.java` | 대학로 지역 일회성 백필(현재 비활성) |
+| `admin/dto/KeywordType.java` | `GENRE`/`FREE`/`OVERSEA` |
+| `app/.../admin/SearchKeywordInitializer.java` | `OVERSEA` 키워드로 `CountryTag.values()` 4개 시드, `GENRE` 키워드로 `DAEHAKRO` 포함 |
+| `performance/dto/AutoCompleteData.java` | 자동완성 색인 데이터, `countryTag` 필드 |
+| `favorite/PerformanceType.java` | 국내/해외 판별자 |
+| `favorite/repository/FavoriteRepositoryAdvance.java` | 즐겨찾기 목록의 `region`/`countryTag` 필터 |
+| `db/changelog/changes/041-migrate-area-region-values-to-english.sql` | `area`/`region` 값 한글→영문 전환 |
+| `db/changelog/changes/079-fix-api-branch-schema-changes.sql` | `Region` 재구성 백필 + `member`/`order_member_snapshot`/`user_log`의 `area`→`region` 컬럼명·값 전환 |
+| `db/changelog/changes/094-move-daehakro-from-region-to-genre.sql` | 대학로를 지역에서 장르로 이전 |
+| `db/changelog/changes/095-remove-isdaehakro-search-keyword.sql` | 중복된 대학로 전용 검색 키워드 제거 |

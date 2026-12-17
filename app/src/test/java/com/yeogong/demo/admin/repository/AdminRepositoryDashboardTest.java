@@ -356,7 +356,7 @@ class AdminRepositoryDashboardTest {
             // 결제 실패 — 금액 0으로 고정되고 집계 대상도 아님
             Order fail = persistOrder(buyer, performance, ticketDate, TicketOrderStatus.PENDING);
             fail.recordPaidAmount(50_000L);
-            fail.failPayment();
+            fail.failPaymentWithFullRefund();
             em.flush();
             em.clear();
 

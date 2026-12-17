@@ -1,206 +1,218 @@
-# 약관 동의 저장·조회
+# 약관 동의 저장·조회 (Consent History)
 
 > 파일 위치: `docs/CONSENT_HISTORY_FLOW.md`
-> 설계 배경(왜 문서/동의 상태를 분리했는지, 왜 벌크 UPDATE인지, 캐시 무효화가 왜 회원 캐시까지
-> 지우는지 등)은 문서가 아니라 `ConsentDocument`/`ConsentDocumentService`/`MemberConsent`/
-> `MemberConsentRepository`/`ConsentDocumentRedisService`의 클래스·메서드 주석과
-> `db/changelog/changes/065-add-member-consent-history.sql` 참고.
+> 관련 코드: `com.yeogong.demo.consent.*`
+> 설계 이유(등록·수정을 하나로 합친 이유, 벌크 UPDATE인 이유, `agreedAt` 보존 규칙 등)는
+> `ConsentDocument`/`ConsentDocumentService`/`MemberConsent`/`MemberConsentRepository`/
+> `ConsentDocumentRedisService`/`RedisUserInfoService`의 클래스·메서드 주석 참고.
 
-약관 "본문"(`ConsentDocument`, 관리자가 등록)과 회원의 "동의 상태"(`MemberConsent`, 타입당 현재
-상태 하나)를 분리해서 관리한다. 약관 타입 4종(`ConsentType`): `SERVICE_TERMS`·`PRIVACY_POLICY`·
-`AGE_OVER_14`(회원가입 필수)·`MARKETING`(선택).
+## 개요
 
-## 1. 관리자 — 약관 본문 등록/조회
+| 항목 | 값 |
+|---|---|
+| 약관 타입 (`ConsentType`) | `SERVICE_TERMS` / `PRIVACY_POLICY` / `AGE_OVER_14` / `MARKETING` |
+| 가입 시 필수 (`MemberConsentService.REQUIRED_AT_SIGNUP`) | `SERVICE_TERMS`·`PRIVACY_POLICY`·`AGE_OVER_14` 전부 agreed=true |
+| 가입 시 선택 | `MARKETING`만 |
+| 테이블 분리 | `consent_document`(약관 본문, 타입별 버전 이력) / `member_consent`(회원·타입별 "현재 상태" 1건) |
+| 버전 관리 | `ConsentDocument.version` — 같은 타입 등록마다 직전 버전 + 0.1(최초 1.0)로 서버 자동 계산. 교체된 이전 버전은 하드 삭제 없이 `deleted=true`로 보존 |
+| out port | `ConsentPort`(저장소, 구현 `ConsentPersistenceAdapter`) / `ConsentDocumentCache`(Redis, 구현 `ConsentDocumentRedisService`) |
+| 회원 탈퇴 | `member_consent` 행은 하드 삭제, `consent_document`는 영향 없음(§6) |
+
+## 1. 관리자 — 약관 본문 등록
+
+진입점: `POST /admin/consent-document`
 
 ```
-POST /admin/consent-document  { type, content }
+AdminController.registerConsentDocument(request)
         │
         ▼
-ConsentDocumentService.register(request)
+ConsentDocumentService.register(request)   [@Transactional]
         │
         ▼
-consentDocumentRepository.findByTypeAndDeletedFalse(type)
+consentPort.findByTypeAndDeletedFalse(type)
   ├─ 있음 → nextVersion = 그 문서.version + 0.1
-  └─ 없음 → nextVersion = 1.0(FIRST_VERSION)
+  └─ 없음 → nextVersion = 1.0
         │
         ▼
-새 ConsentDocument 저장
+replacement = consentPort.save(new ConsentDocument(type, content, nextVersion))
         │
         ▼
-기존 현재 버전이 있었으면:
-  old.markDeleted()  +  memberConsentRepository.resetAgreedByType(type, new)
-    ← 그 타입에 agreed=true였던 회원 전원을 벌크 UPDATE로 agreed=false (agreedAt은 보존)
+기존 현재 버전이 있었으면
+  old.markDeleted()
+  consentPort.resetAgreedByType(type, replacement)
+    └─ 그 타입에 agreed=true였던 회원 전원 UPDATE agreed=false (document만 교체, agreedAt 보존)
         │
         ▼
-consentCacheGenerationRepository.save(new ConsentCacheGeneration(replacement))
-  ← 새 세대 번호(= 이 행의 id) 발급
+consentPort.save(new ConsentCacheGeneration(replacement))   ← 세대 번호(id) 발급
         │
         ▼
-OutboxEventPublisher.publish(CONSENT_DOCUMENT_CACHE_EVICT, ConsentDocumentCacheEvictEvent(generation))
+outboxEventPublisher.publish(CONSENT_DOCUMENT_CACHE_EVICT, ConsentDocumentCacheEvictEvent(generation))
         │
         ▼
 200 (본문 없음)
-
-
-GET /admin/consent-document?cursorId=          GET /admin/consent-document/{id}
-        │                                              │
-        ▼                                              ▼
-ConsentDocumentService.getAdminList(request)  ConsentDocumentService.getDetail(id)
-  폐기분 포함 전체 이력, id 내림차순 커서          폐기(deleted=true)된 과거 버전도 조회 가능
-        │                                              │
-        ▼                                              ▼
-ConsentDocumentListResponse                    ConsentDocumentResponse
 ```
 
 **관련 컴포넌트**
-- `ConsentDocumentService.register` — 등록·교체(구 "수정")를 하나로 합친 단일 프로세스
-- `MemberConsentRepository.resetAgreedByType` — 영향받는 회원의 동의 상태를 엔티티 로딩 없이 벌크 UPDATE로 초기화
-- `ConsentCacheGeneration`/`ConsentCacheGenerationRepository` — 호출마다 새 행을 추가해 세대 번호를 발급하는 append-only 카운터
-- `OutboxEventPublisher` / `OutboxEventType.CONSENT_DOCUMENT_CACHE_EVICT` — 문서 교체와 같은 트랜잭션에서 세대 번호를 실은 캐시 무효화 이벤트 적재
+- `ConsentDocumentService.register` — 등록·교체를 하나로 합친 단일 프로세스
+- `ConsentPort.resetAgreedByType` → `MemberConsentRepository.resetAgreedByType` — 영향받는 회원을 엔티티 로딩 없이 벌크 UPDATE
+- `ConsentCacheGeneration` — 호출마다 새 행을 추가해 세대 번호를 발급하는 append-only 카운터
+- `OutboxEventPublisher` / `OutboxEventType.CONSENT_DOCUMENT_CACHE_EVICT` — 문서 교체와 같은 트랜잭션에서 캐시 무효화 이벤트 적재
 
----
+## 2. 관리자 — 약관 본문 이력 조회
 
-## 2. 공개 — 현재 약관 본문 목록 조회 (캐시)
+진입점: `GET /admin/consent-document?cursorId=`, `GET /admin/consent-document/{id}`
 
 ```
-GET /consent-document   [인증 불필요]
-        │
-        ▼
+GET /admin/consent-document?cursorId=             GET /admin/consent-document/{id}
+        │                                                 │
+        ▼                                                 ▼
+ConsentDocumentService.getAdminList(request)      ConsentDocumentService.getDetail(id)
+  cursorId=0 → Long.MAX_VALUE                       consentPort.findById(id)
+  consentPort.findPageByCursor(cursor, 11건)          폐기(deleted=true)된 과거 버전도 조회 가능
+  id 내림차순, 11번째 행 존재 시 hasNext=true           없음 → ResourceNotFoundException(404)
+        │                                                 │
+        ▼                                                 ▼
+ConsentDocumentListResponse(최대 10건, hasNext)     ConsentDocumentResponse
+```
+
+**관련 컴포넌트**
+- `ConsentDocumentService.getAdminList`/`getDetail` — 폐기분 포함 전체 이력 조회(공개 API와 달리 `deleted=true`도 노출)
+
+## 3. 공개 — 현재 약관 본문 목록 조회 (캐시)
+
+진입점: `GET /consent-document` (인증 불필요)
+
+```
 ConsentDocumentService.getCurrentDocuments()
         │
         ▼
-ConsentDocumentRedisService.getCurrentDocuments()  ← Redis 캐시(TTL 24시간) 조회
+consentDocumentCache.getCurrentDocuments()   ← Redis 캐시(TTL 24시간)
   ├─ 히트 → 그대로 반환
-  └─ 미스 → consentDocumentRepository.findAllByDeletedFalse() (타입별 최대 1건)
+  └─ 미스 → consentPort.findAllByDeletedFalse() (타입별 최대 1건)
               → saveCurrentDocuments()로 캐시 재적재 → 반환
+```
 
-
-CDC → RabbitMQ(outboxEventQueue) → RabbitMqManager
+```
+CDC → RabbitMQ(outboxEventQueue) → RabbitMqManager.processByType
+        │
+        ▼  case CONSENT_DOCUMENT_CACHE_EVICT
+ConsentDocumentRedisService.evictCurrentDocuments(generation)
+  ├─ stringRedisTemplate.unlink("consent-document:current")
+  └─ RedisUserInfoService.rotateMemberInfoGeneration(generation)
         │
         ▼
-CONSENT_DOCUMENT_CACHE_EVICT 소비 → ConsentDocumentRedisService.evictCurrentDocuments(generation)
-        │
-        ├─ stringRedisTemplate.unlink("consent-document:current")
-        │
-        ▼
-RedisUserInfoService.rotateMemberInfoGeneration(generation)
+oldGeneration = currentGeneration()(로컬 Caffeine 캐시, 미스 시 DB의 최신 세대 행 폴백)
+generationLocalCache.put(newGeneration)   ← 로컬 캐시 즉시 교체
         │
         ▼
-currentGeneration()  ← 전환 직전까지의 세대(로컬 캐시, 비어있으면 DB 폴백)를 "직전 세대"로 간주
+evictKeysByPattern("member-info-key-{oldGeneration}-*")
+  SCAN(count=500) 반복 → 버퍼 500개 찰 때마다 flushUnlink → 종료 후 잔여분 1회 더 flush
         │
         ▼
-generationLocalCache.put("current", generation)  ← 로컬 캐시를 새 세대로 즉시 교체
-        │
-        ▼
-RedisUserInfoService.evictKeysByPattern("member-info-key-{직전 세대}-*")
-        │
-        ▼
-connection.scan(ScanOptions.scanOptions().match(pattern).count(SCAN_BATCH_SIZE).build())  ← 커서 오픈
-        │
-        ▼
-cursor.hasNext() 반복  (이 connection은 SCAN 전용 — flushUnlink와는 커넥션을 공유하지 않음)
-  ├─ true  → buffer.add(cursor.next())
-  │             └─ buffer.size() >= SCAN_BATCH_SIZE → flushUnlink(buffer)
-  └─ false(커서 소진) → 반복 종료
-        │
-        ▼
-flushUnlink(buffer)  ← 종료 후 남은 버퍼(SCAN_BATCH_SIZE 미만)를 한 번 더 flush
-
-
-flushUnlink(buffer)
-        │
-        ▼
-buffer.isEmpty()
-  ├─ true  → return (아무 것도 하지 않음)
-  └─ false
-        │
-        ▼
-redisTemplate.execute(RedisCallback)  ← SCAN용 connection과 별개로 새 connection을 빌림
-        │
-        ▼
-connection.unlink(buffer.toArray(new byte[0][]))  ← 버퍼 전체를 UNLINK 명령 하나로 한 번에 삭제
-        │
-        ▼
-콜백 종료 → redisTemplate이 finally에서 이 connection을 반납
-        │
-        ▼
-buffer.clear()
+flushUnlink: SCAN과 별개 connection으로 버퍼 전체를 UNLINK 한 번에 실행
 ```
 
 **관련 컴포넌트**
 - `ConsentDocumentController` — `GET /consent-document`, 인증 불필요
-- `ConsentDocumentRedisService` — 공개 문서 목록 캐시 무효화 + 회원 정보 캐시 세대 전환 위임
-- `ConsentCacheGeneration`/`ConsentCacheGenerationRepository` — 세대 번호를 발급하는 append-only 카운터 테이블
-- `RedisUserInfoService.rotateMemberInfoGeneration` — 로컬 캐시를 새 세대로 즉시 교체 + 직전 세대 키만 무효화 호출
-- `RedisUserInfoService.currentGeneration`/`loadGenerationFromDb` — 세대 조회 경로: 로컬(Caffeine) 캐시 → (미스 시) `ConsentCacheGenerationRepository.findTopByOrderByIdDesc`(DB)
-- `RedisUserInfoService.evictKeysByPattern` — SCAN 커서를 애플리케이션 레벨에서 순회하며 버퍼링, 임계치 도달 시 `flushUnlink`로 batch UNLINK 발행
-- `RedisUserInfoService.flushUnlink` — SCAN과 별개의 connection을 빌려 버퍼 전체를 UNLINK 명령 하나로 지우고 반납
+- `ConsentDocumentCache`(port) / `ConsentDocumentRedisService`(구현, infra) — 공개 문서 캐시 + 회원 정보 캐시 세대 전환 위임
+- `ConsentCacheGenerationRepository.findTopByOrderByIdDesc` — 로컬 캐시 미스 시 DB 폴백으로 현재 세대 조회
+- `RedisUserInfoService.rotateMemberInfoGeneration`/`evictKeysByPattern`/`flushUnlink` — 세대 교체 + 직전 세대 키만 SCAN+batch UNLINK
 
----
+## 4. 회원가입 시 동의 저장 (로컬 가입)
 
-## 3. 회원 가입 시 동의 저장 (로컬 가입)
+진입점: `POST /member/request/signUp` `{ ..., consents: [{documentId, agreed}] }`
 
 ```
-MemberService.create(request)   { ..., consents: [{documentId, agreed}] }
+MemberService.create(request)
         │
         ▼
 memberAdvanceRepository.saveMember(...)
         │
         ▼
-MemberConsentService.saveSignupConsents(member, request.getConsents())
-  ├─ consents가 null/빈 배열 → 아무것도 안 함(가입 통과, 동의는 로그인 후 §4의 POST /api/v1/member/consent로)
-  └─ consents가 있음
+MemberConsentService.saveSignupConsents(member, request.getConsents())   [@Transactional]
+  ├─ consents가 null/빈 배열 → 아무것도 안 함(가입은 통과, 동의는 로그인 후 §5로)
+  └─ consents 있음
         │
         ▼
-필수 3종(SERVICE_TERMS/PRIVACY_POLICY/AGE_OVER_14)이 전부 agreed=true로 제출됐는가?
-  └─ 아니면(false이거나 목록에서 빠짐) → IllegalArgumentException("필수 약관에 동의해야 회원가입할 수 있습니다") → 400, 회원 저장 트랜잭션 롤백
-        ▼
-upsertAll(member, consents)  ← 회원·타입별 현재 상태로 저장
-```
-
-**관련 컴포넌트**
-- `MemberConsentService.saveSignupConsents` — 로컬 가입 전용, 동의 목록은 선택이고, 목록이 있으면 필수 3종 전부 agreed=true를 검증
-- OAuth2 가입은 가입 시점에 별도 동의 단계가 없어(`SocialAuthService.login`이 첫 로그인 시 곧바로 회원 생성) 이 경로를 타지 않음 — 아래 §4로 처리
-
----
-
-## 4. 로그인 이후 동의 기록/조회
-
-```
-POST /api/v1/member/consent  { consents: [{documentId, agreed}] }
+agreedTypes = agreed=true인 항목들의 documentId → consentPort.findById → type
         │
         ▼
-MemberService.recordConsents(consents)
-        │
-        ▼
-MemberConsentService.recordConsents(member, consents)  ← 필수 항목 검증 없음
+agreedTypes ⊇ REQUIRED_AT_SIGNUP(SERVICE_TERMS/PRIVACY_POLICY/AGE_OVER_14) ?
+  └─ 아니면 → IllegalArgumentException("필수 약관에 동의해야 회원가입할 수 있습니다") → 400, 회원 저장 트랜잭션 롤백
         │
         ▼
 upsertAll(member, consents)
-  findByMember_IdAndType(memberId, type)
+```
+
+**관련 컴포넌트**
+- `MemberConsentService.saveSignupConsents` — 로컬 가입 전용, 목록이 있으면 필수 3종 전부 agreed=true를 검증
+- OAuth2 가입(`SocialAuthService.login`, 첫 로그인 시 즉시 회원 생성)은 이 경로를 타지 않음 — §5로 처리
+
+## 5. 로그인 이후 동의 기록/조회
+
+진입점: `POST`/`GET /member/consent`, `GET /member/me`
+
+```
+POST /member/consent {consents:[...]}              GET /member/consent
+        │                                                 │
+        ▼                                                 ▼
+MemberService.recordConsents(consents)            MemberService.getConsentHistory()
+        │                                                 │
+        ▼                                                 ▼
+MemberConsentService.recordConsents(member, consents)     MemberConsentService.getHistory(memberId)
+  [@Transactional, 필수 항목 검증 없음]                       consentPort.findByMember_Id(memberId)
+        │                                                   타입별 현재 상태(최대 4건)
+        ▼                                                 │
+upsertAll(member, consents)                               ▼
+  consentPort.findByMember_IdAndType(memberId, type)    ConsentHistoryResponse
     ├─ 있음 → existing.applyConsent(agreed, document)
-    └─ 없음 → 새 MemberConsent 저장
+    └─ 없음 → consentPort.save(new MemberConsent(...))
         │
         ▼
 200 (본문 없음)
 
 
-GET /api/v1/member/consent                        GET /api/v1/member/me
-        │                                              │
-        ▼                                              ▼
-MemberService.getConsentHistory()             MemberService.readMeService()
-        │                                              │
-        ▼                                              ▼
-MemberConsentService.getHistory(memberId)      MemberResponse(member, getHistory(memberId).getData())
-  타입별 현재 상태(최대 4건)                       ← 자기 조회에서만 consents를 채움
+GET /member/me
+        │
+        ▼
+MemberService.readMeService()
+        │
+        ▼
+new MemberResponse(member, memberConsentService.getHistory(memberId).getData(), ...)
+  ← 자기 조회에서만 consents를 채움(다른 생성자는 빈 리스트)
 ```
 
 **관련 컴포넌트**
 - `MemberConsentService.recordConsents`/`getHistory` — 사후 기록(재동의/철회) 및 회원 본인 조회
 - `MemberConsent.applyConsent` — `agreed=true`로 전환될 때만 `agreedAt` 갱신, 철회 시엔 보존
-- `MemberResponse` — 기존 단일 인자 생성자는 `consents` 빈 리스트로 위임, `readMeService()`만 실제 값을 채움
+- `MemberResponse` — `readMeService()`만 실제 `consents` 값을 채움
 
----
+## 6. 회원 탈퇴 시 삭제
+
+진입점: `MemberWithdrawalCleanupService.deletePersonalData`(탈퇴 요청 트랜잭션) / `purgeMember`(MQ 후처리 마지막 단계)
+
+```
+deletePersonalData(memberId)   [@Transactional]
+        │
+        ▼
+consentPort.deleteAllByMemberId(memberId)
+  → MemberConsentRepository: DELETE FROM MemberConsent WHERE member.id = :memberId
+        │
+        ▼
+(consent_document는 영향 없음 — 약관 본문은 회원과 무관하게 보존)
+
+
+purgeMember(memberId)   [@Transactional, MQ 후처리 마지막 단계]
+        │
+        ▼
+member가 없음/DELETED 아님 → 그대로 종료(탈퇴 흐름 아님)
+        │
+        ▼
+deletePersonalData(memberId) 재호출(요청 이후 남은 행 정리) → businessAuthPort.deleteAllByMemberId → memberPort.delete
+```
+
+**관련 컴포넌트**
+- `MemberWithdrawalCleanupService` — `member_consent`는 회원 개인 전용 데이터로 하드 삭제 대상, `consent_document`는 삭제 대상 아님
 
 ## 데이터 모델
 
@@ -211,44 +223,52 @@ MemberConsentService.getHistory(memberId)      MemberResponse(member, getHistory
 | `id` | PK | |
 | `type` | enum string | `ConsentType` |
 | `content` | text | 약관 본문 |
-| `version` | numeric(6,1) | 서버가 자동 계산(직전 버전 + 0.1, 최초 1.0) |
-| `deleted` | boolean | 타입별로 `false`인 행이 항상 정확히 하나(현재 버전) |
+| `version` | numeric(6,1) | 서버 자동 계산(직전 버전 + 0.1, 최초 1.0) |
+| `deleted` | boolean | 타입별로 `false`인 행이 항상 정확히 하나(현재 버전), 과거 버전은 하드 삭제 없이 `true`로 보존 |
 
 **`member_consent`**
 
 | 컬럼 | 타입 | 설명 |
 |---|---|---|
 | `id` | PK | |
-| `member_id` / `type` | FK / enum string | `(member_id, type)` UNIQUE — 더 이상 append-only 이력 아님 |
+| `member_id` | FK(`member`), NOT NULL | 회원 탈퇴 시 행째 하드 삭제(§6) |
+| `type` | enum string | `(member_id, type)` UNIQUE — 타입당 현재 상태 1건 |
 | `agreed` | boolean | 현재 동의 상태 |
-| `document_id` | FK(`consent_document`) | 마지막으로 연결된 대상 문서 |
-| `agreed_at` | timestamp, nullable | `agreed=true`로 실제 동의한 마지막 시각만 갱신, 철회/관리자 초기화에도 보존 |
+| `document_id` | FK(`consent_document`), NOT NULL | 마지막으로 연결된 대상 문서 |
+| `agreed_at` | timestamp, nullable | `agreed=true`로 실제 동의한 마지막 시각만 갱신, 철회·관리자 초기화에도 보존 |
 
 **`consent_cache_generation`**
 
 | 컬럼 | 타입 | 설명 |
 |---|---|---|
-| `id` | PK | 이 값 자체가 회원 정보 캐시의 "세대 번호" |
+| `id` | PK | 이 값 자체가 회원 정보 캐시의 세대 번호 |
 | `consent_document_id` | FK(`consent_document`) | 어떤 문서 교체가 이 세대를 만들었는지 |
-
----
 
 ## 관련 파일 목록
 
 | 파일 | 역할 |
 |---|---|
 | `consent/ConsentType.java` | 약관 타입 4종 |
-| `consent/ConsentDocument.java`, `ConsentDocumentRepository.java`, `ConsentDocumentService.java`, `ConsentDocumentController.java` | 약관 본문 등록/조회 |
-| `consent/MemberConsent.java`, `MemberConsentRepository.java`, `MemberConsentService.java` | 회원 동의 상태 upsert/조회 |
-| `consent/ConsentCacheGeneration.java`, `ConsentCacheGenerationRepository.java` | 회원 정보 캐시 세대 번호를 발급하는 append-only 카운터 |
+| `consent/ConsentDocument.java` | 약관 본문 엔티티 |
+| `consent/MemberConsent.java` | 회원·타입별 현재 동의 상태 엔티티 |
+| `consent/ConsentCacheGeneration.java`, `ConsentCacheGenerationRepository.java` | 회원 정보 캐시 세대 번호 발급(append-only 카운터) |
+| `consent/port/ConsentPort.java`, `consent/adapter/ConsentPersistenceAdapter.java` | 저장소 out port·구현 |
+| `consent/port/ConsentDocumentCache.java` | 공개 문서 캐시 out port(구현은 infra) |
+| `consent/repository/ConsentDocumentRepository.java`, `MemberConsentRepository.java` | JPA — 커서 조회, 벌크 UPDATE/DELETE |
 | `consent/dto/*` | 요청/응답 DTO |
-| `redis/ConsentDocumentRedisService.java` | 공개 문서 목록 캐시 무효화 + 회원 정보 캐시 세대 전환 위임 |
-| `redis/RedisUserInfoService.java` | `memberInfoKey`(세대를 붙여 회원 정보 캐시 키를 조립), `currentGeneration`(로컬 캐시→DB 순), `rotateMemberInfoGeneration`(로컬 캐시 교체 + 직전 세대만 무효화), `evictKeysByPattern`(SCAN+pipeline UNLINK) |
-| `event/event/ConsentDocumentCacheEvictEvent.java`(세대 번호 payload), `outbox/OutboxEventType.java`(`CONSENT_DOCUMENT_CACHE_EVICT`), `config/RabbitMqManager.java` | 캐시 무효화 이벤트 발행/소비 |
-| `member/dto/MemberCreateRequest.java` | `consents` 필드(로컬 가입) |
-| `member/dto/MemberResponse.java` | `consents` 필드(자기 조회 시에만 채움) |
+| `consent/service/ConsentDocumentService.java` | 약관 본문 등록/조회(§1·§2·§3) |
+| `consent/service/MemberConsentService.java` | 가입 시 동의 검증·저장, 사후 기록/조회(§4·§5) |
+| `consent/controller/ConsentDocumentController.java` | `GET /consent-document` (app) |
+| `admin/AdminController.java` | `POST`/`GET`/`GET{id} /admin/consent-document` (PATCH 없음, app) |
+| `member/controller/MemberController.java` | `POST /member/request/signUp`, `POST`/`GET /member/consent` (app) |
 | `member/service/MemberService.java` | `create`/`recordConsents`/`getConsentHistory`/`readMeService` |
-| `member/controller/MemberController.java` | `POST/GET /api/v1/member/consent` |
-| `admin/AdminController.java` | `POST/GET/GET{id} /admin/consent-document` (PATCH 없음 — 등록 API 하나로 통합) |
+| `member/dto/MemberCreateRequest.java` | `consents` 필드(로컬 가입, 선택) |
+| `member/dto/MemberResponse.java` | `consents` 필드(자기 조회에서만 채움) |
+| `member/service/MemberWithdrawalCleanupService.java` | 탈퇴 시 `member_consent` 하드 삭제(§6) |
+| `redis/service/ConsentDocumentRedisService.java` | `ConsentDocumentCache` 구현 — 공개 캐시 무효화 + 회원 정보 캐시 세대 전환 위임 (infra) |
+| `redis/service/RedisUserInfoService.java` | `memberInfoKey`(세대 포함 키 조립), `currentGeneration`, `rotateMemberInfoGeneration`, `evictKeysByPattern`/`flushUnlink` (infra) |
+| `event/event/ConsentDocumentCacheEvictEvent.java` | 캐시 무효화 outbox payload(세대 번호) |
+| `outbox/OutboxEventType.java`(`CONSENT_DOCUMENT_CACHE_EVICT`) | 이벤트 타입 정의 |
+| `config/mq/RabbitMqManager.java` | outbox 이벤트 소비 → `ConsentDocumentRedisService.evictCurrentDocuments` 호출 (infra) |
 | `db/changelog/changes/065-add-member-consent-history.sql` | `consent_document`/`member_consent` 테이블 생성 + 4개 타입 플레이스홀더 문서 시드 |
 | `db/changelog/changes/086-add-consent-cache-generation.sql` | `consent_cache_generation` 테이블 생성 |

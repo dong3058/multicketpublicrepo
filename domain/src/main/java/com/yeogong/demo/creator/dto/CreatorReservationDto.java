@@ -64,10 +64,10 @@ public class CreatorReservationDto {
 
     /**
      * @param paidAmount   order.paidAmount — SUCCESS 건은 결제 원금 그대로, CANCEL 건은 관람일 기준 환불 비율
-     *                     정책이 반영된 환불 후 잔액(전액환불이면 0). {@code Order.cancelOrder()}가 취소 시점에
-     *                     확정한 값이라 여기서 다시 계산하지 않는다.
+     *                     정책이 반영된 환불 후 잔액(전액환불이면 0). {@code Order.cancelOrder(LocalDateTime, long)}이
+     *                     취소 시점에 확정한 값이라 여기서 다시 계산하지 않는다.
      * @param cancelAmount order.cancelAmount — 취소로 환불된 금액(취소 건이 아니면 0). 마찬가지로
-     *                     {@code Order.cancelOrder()}가 취소 시점에 확정한 값을 그대로 쓴다.
+     *                     {@code Order.cancelOrder(LocalDateTime, long)}이 취소 시점에 확정한 값을 그대로 쓴다.
      *                     paymentAmount(할인가/결제금액)는 paidAmount + cancelAmount로 재구성한다 — 취소돼서
      *                     paidAmount가 줄어들어도 "원래 결제됐던 총액"은 두 값을 더하면 그대로 복원되기 때문이다.
      * @param discountAmount order.discountAmount — 주문 생성 시점에 실제 계산돼 저장된 할인 금액. 이 컬럼이

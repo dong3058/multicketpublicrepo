@@ -39,7 +39,7 @@ tasks.named('test') {
 	// 처음엔 64까지 올렸다가 전체 테스트 실행 중 OutOfMemoryError로 테스트 JVM 자체가 죽는 걸
 	// 확인했다 — 캐시에 동시에 떠 있는 컨텍스트 수만큼(특히 전체 앱을 띄우는 @SpringBootTest 다수)
 	// 메모리를 그대로 더 먹는다. 40 + 아래 maxHeapSize로 절충한다 — evict 빈도를 어느 정도
-	// 줄이면서도 OOM을 피한다(완전히 없애지는 못한다 — 근본 해결은 아님, TODO.md 참고 필요).
+	// 줄이면서도 OOM을 피한다(완전히 없애지는 못한다 — 근본 해결은 아님, 레이스 자체가 남아있는 임시 완화책).
 	systemProperty 'spring.test.context.cache.maxSize', '40'
 	maxHeapSize = '3g'
 	// 기본값(minimum-idle = maximum-pool-size, 10)이면 서로 다른 Spring 테스트 컨텍스트 조합마다

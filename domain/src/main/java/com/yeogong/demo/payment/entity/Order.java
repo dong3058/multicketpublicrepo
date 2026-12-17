@@ -66,7 +66,7 @@ public class Order extends BaseTime {
 
     private Long paidAmount;
 
-    /** 취소로 환불된 금액. 취소 전에는 0, 취소 확정 시 PortOne에 실제로 환불된 금액. 결제대기 취소는 전액, 결제 실패는 0. */
+    /** 취소로 환불된 금액. 취소 전에는 0, 취소 확정 시(결제대기 전액 환불 또는 실결제 환불) 환불된 금액. */
     private Long cancelAmount = 0L;
 
     @Enumerated(EnumType.STRING)
@@ -165,39 +165,15 @@ public class Order extends BaseTime {
     }
 
     /**
-     * 관리자/시스템 레벨 취소 — 결제가 실제로 완결되지 않은 주문(PENDING → FAIL)에 적용된다
-     * (예: confirm 금액 불일치 후 PortOne 관리자 취소, 15분 초과 PENDING 배치 정리, 세션 만료 후 웹훅 정리).
-     * PortOne이 결제 실패(Transaction.Failed)를 알려온 경우 전용 — "결제를 시도했다가 성사되지 않았다"는 기록일 뿐
-     * 확정된 결제가 없으므로, 결제 금액·취소(환불) 금액을 모두 0으로 고정한다 — 결제·환불 집계(정산, 통계, CSV)에 어떤 금액도 남기지 않기 위함이다.
-     * 원래 결제 예정이던 매수는 {@code TicketPurChaseLog.originalCount}에 남는다.
-     */
-    public void failPayment() {
-        this.ticketOrderStatus = TicketOrderStatus.FAIL;
-        this.cancelAmount = 0L;
-        this.paidAmount = 0L;
-    }
-
-    /**
      * 결제대기(PENDING) 주문을 서버·관리자가 취소해 FAIL로 확정한다 — 만료 정리(지연 큐·배치), 관리자 PENDING 취소,
      * PortOne 취소 웹훅(PENDING 분기), confirm 금액 불일치 후 관리자 전액 취소가 여기에 해당한다.
-     * 결제 실패({@link #failPayment()})와 달리 결제 예정 금액을 일수 비율과 무관하게 무조건 전액 환불로 기록한다
-     * ({@code cancelAmount = paidAmount}, {@code paidAmount = 0}).
+     * 결제 예정 금액을 일수 비율과 무관하게 무조건 전액 환불로 기록한다
+     * ({@code cancelAmount = paidAmount}, {@code paidAmount = 0}). FAIL로 귀결되는 경로는 현재 이 메서드 하나뿐이다.
      */
     public void failPaymentWithFullRefund() {
         this.ticketOrderStatus = TicketOrderStatus.FAIL;
         this.cancelAmount = this.paidAmount;
         this.paidAmount = 0L;
-    }
-
-    /**
-     * PortOne 검증 없이(예: 무료 주문) 정책에 따라 스스로 환불액을 계산해 취소를 확정한다.
-     * PortOne이 실제로 처리한 취소 금액을 알고 있는 경로는 {@link #cancelOrder(LocalDateTime, long)}를 쓴다.
-     *
-     * <p>실제 호출부가 현재 코드 전체에 없다 — 죽은 코드지만 제거는 이번 범위 밖이다.</p>
-     */
-    public void cancelOrder() {
-        LocalDateTime now = LocalDateTime.now();
-        applyCancellation(now, calculateRefundAmount(now));
     }
 
     /**
@@ -222,9 +198,9 @@ public class Order extends BaseTime {
      * 유예시간 이내 취소이면서 관람일 최소 일수 이상 전까지에 해당하면 비율과 무관하게 전액 환불한다
      * ({@link #isEarlyCancelWithinGracePeriod(LocalDateTime)}, 구체적인 값은 {@link RefundPolicy} 참고).
      *
-     * <p>{@link #cancelOrder()}가 실제 취소를 확정하기 전, {@code cancelAt}이 아직 null인 시점에도
-     * (예: 취소 요청 검증 단계) {@code LocalDateTime.now()}를 넘겨 같은 기준으로 예상 환불액을
-     * 미리 계산할 수 있도록 시각을 파라미터로 받는다.</p>
+     * <p>{@link #cancelOrder(LocalDateTime, long)}가 이 계산 결과를 받아 실제 취소를 확정하기 전,
+     * {@code cancelAt}이 아직 null인 시점에도(예: 취소 요청 검증 단계) {@code LocalDateTime.now()}를
+     * 넘겨 같은 기준으로 예상 환불액을 미리 계산할 수 있도록 시각을 파라미터로 받는다.</p>
      */
     public long calculateRefundAmount(LocalDateTime asOf) {
         if (isEarlyCancelWithinGracePeriod(asOf)) {

@@ -168,43 +168,25 @@ class PaymentTransactionServiceNotifyTest {
     }
 
     @Nested
-    @DisplayName("batchFailIfPendingAndNotify")
-    class BatchFailIfPendingAndNotifyTests {
+    @DisplayName("batchFailIfPending")
+    class BatchFailIfPendingTests {
 
         @Test
-        @DisplayName("PENDING 주문이 있으면 PAYMENT_FAIL 타입으로 outbox에 발행한다")
-        void pendingOrderExists_publishesPaymentFailEvent() {
+        @DisplayName("PENDING 주문이 있으면 PAYMENT_FAIL 타입으로 outbox에 발행하고 전액 환불로 기록한다")
+        void pendingOrderExists_publishesPaymentFailEventWithFullRefund() {
             ReflectionTestUtils.setField(order, "ticketOrderStatus", TicketOrderStatus.PENDING);
 
-            Optional<PaymentCancelResult> result = paymentTransactionService.batchFailIfPendingAndNotify(ORDER_ID);
+            Optional<PaymentCancelResult> result = paymentTransactionService.batchFailIfPending(ORDER_ID);
 
             assertThat(result).isPresent();
-            AlarmNotificationEvent event = capturePublishedEvent();
-            assertThat(event.subject()).isEqualTo("결제 실패");
-        }
-
-        @Test
-        @DisplayName("결제 실패(Transaction.Failed) 경로는 결제·환불 금액을 모두 0으로 기록한다")
-        void paymentFailed_recordsZeroAmounts() {
-            ReflectionTestUtils.setField(order, "ticketOrderStatus", TicketOrderStatus.PENDING);
-
-            paymentTransactionService.batchFailIfPendingAndNotify(ORDER_ID);
-
-            assertThat(order.getTicketOrderStatus()).isEqualTo(TicketOrderStatus.FAIL);
-            assertThat(order.getPaidAmount()).isZero();
-            assertThat(order.getCancelAmount()).isZero();
-        }
-
-        @Test
-        @DisplayName("결제대기 취소(만료 정리·관리자 PENDING 취소, batchFailIfPending)는 전액 환불로 기록한다")
-        void pendingCancel_recordsFullRefund() {
-            ReflectionTestUtils.setField(order, "ticketOrderStatus", TicketOrderStatus.PENDING);
-
-            paymentTransactionService.batchFailIfPending(ORDER_ID);
-
             assertThat(order.getTicketOrderStatus()).isEqualTo(TicketOrderStatus.FAIL);
             assertThat(order.getPaidAmount()).isZero();
             assertThat(order.getCancelAmount()).isEqualTo(10_000L);
+            AlarmNotificationEvent event = capturePublishedEvent();
+            assertThat(event.subject()).isEqualTo("결제 실패");
+            assertThat(event.sourceType()).isEqualTo(com.yeogong.demo.alarm.AlarmSourceType.ORDER);
+            assertThat(event.sourceId()).isEqualTo(order.getOrderId());
+            assertThat(event.recipientMemberId()).isEqualTo(MEMBER_ID);
         }
 
         @Test
@@ -213,7 +195,7 @@ class PaymentTransactionServiceNotifyTest {
             when(orderPort.findByOrderIdAndTicketOrderStatus(ORDER_ID, TicketOrderStatus.PENDING))
                     .thenReturn(Optional.empty());
 
-            Optional<PaymentCancelResult> result = paymentTransactionService.batchFailIfPendingAndNotify(ORDER_ID);
+            Optional<PaymentCancelResult> result = paymentTransactionService.batchFailIfPending(ORDER_ID);
 
             assertThat(result).isEmpty();
             assertNothingQueued();
@@ -225,25 +207,11 @@ class PaymentTransactionServiceNotifyTest {
             ReflectionTestUtils.setField(order, "ticketOrderStatus", TicketOrderStatus.PENDING);
             releaseClaims = false;
 
-            Optional<PaymentCancelResult> result = paymentTransactionService.batchFailIfPendingAndNotify(ORDER_ID);
+            Optional<PaymentCancelResult> result = paymentTransactionService.batchFailIfPending(ORDER_ID);
 
             assertThat(result).isEmpty();
             assertNothingQueued();
         }
-    }
-
-    @Test
-    @DisplayName("batchFailIfPending(결제대기 만료 정리) — FAIL 확정 시 PAYMENT_FAIL 타입으로 outbox에 발행한다")
-    void batchFailIfPending_publishesPaymentFailEvent() {
-        ReflectionTestUtils.setField(order, "ticketOrderStatus", TicketOrderStatus.PENDING);
-
-        paymentTransactionService.batchFailIfPending(ORDER_ID);
-
-        AlarmNotificationEvent event = capturePublishedEvent();
-        assertThat(event.subject()).isEqualTo("결제 실패");
-        assertThat(event.sourceType()).isEqualTo(com.yeogong.demo.alarm.AlarmSourceType.ORDER);
-        assertThat(event.sourceId()).isEqualTo(order.getOrderId());
-        assertThat(event.recipientMemberId()).isEqualTo(MEMBER_ID);
     }
 
     @Test

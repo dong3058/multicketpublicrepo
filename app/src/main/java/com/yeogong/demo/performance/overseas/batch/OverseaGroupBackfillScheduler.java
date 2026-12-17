@@ -18,7 +18,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * (OverseaGroupBackfillJdbcRepository.needsBackfill). 배포 직후 기동 때 기존 회차·즐겨찾기를 옮긴다. 상세 API를 부르는
  * 마지막 단계는 실행당 상한·호출 한도에 걸리면 멈추고 다음 기동 때 이어가며, 대상이 없어지면 조회 한 번으로 끝난다.
  */
-// 임시 비활성화(TODO.md "해외 공연 묶음 백필 비활성화") — 다시 돌려야 하면 @Component를 주석 해제.
+// 임시 비활성화 — 기동 완료 시 묶음 이관 대상이 남아 있으면 overseaGroupBackfillJob을 돌리던 이 트리거를 껐다.
+// Job 빈(OverseaGroupBackfillBatchConfig)은 그대로라 다시 켜면 남은 대상부터 이어서 돈다.
+// 다시 돌리려면 @Component 주석을 해제한다(OverseaOriginBackfillScheduler와 같은 방식).
 // @Component
 @Slf4j
 @RequiredArgsConstructor

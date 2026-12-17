@@ -15,7 +15,7 @@ description: 도메인 규칙 검사 기준 — 상태 전이 통로, Outbox 발
   - 통과: 정산 생성 경로에서 `SETTLEMENT_TRANSFER` 자동 발행 없음, PortOne 수기 이체 호출 없음
 - [WARN] 배치 `beforeJob()`에서 현재 시각을 계산하면 재시작 가드가 있다
   - 통과: ExecutionContext에 값이 있으면 재계산하지 않음
-- [WARN] 이상해 보이는 코드(주석 처리된 `@Scheduled`, 빠진 검증)를 고치기 전에 `TODO.md`를 확인했다
+- [WARN] 이상해 보이는 코드(주석 처리된 `@Scheduled`, 빠진 검증)를 고치기 전에 주변 주석·커밋 이력으로 의도적 보류인지 확인했다
 
 ## 참고 (해당 코드가 있을 때만 읽을 것)
 - 상태 머신 설정·전이 서비스 → `.claude/reference/libs/statemachine.md`

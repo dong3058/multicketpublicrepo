@@ -20,8 +20,9 @@ import java.util.UUID;
  * {@code OrderStateMachineConfig}에 정의된 규칙에 따라 상태 전이 가능 여부만 검증한다.
  *
  * <p>{@link com.yeogong.demo.member.service.MemberStatusTransitionService}와 달리 Order 엔티티를
- * 직접 갱신하지 않는다 — Order는 {@code confirmSuccess()}/{@code failPayment()}/{@code cancelOrder()}처럼
- * 상태 전이마다 재고 복원·환불액 계산 등 서로 다른 부수효과가 함께 얽혀있는 전용 메서드를 이미 갖고 있어서,
+ * 직접 갱신하지 않는다 — Order는 {@code confirmSuccess()}/{@code failPaymentWithFullRefund()}/
+ * {@code cancelOrder(LocalDateTime, long)}처럼 상태 전이마다 재고 복원·환불액 계산 등 서로 다른
+ * 부수효과가 함께 얽혀있는 전용 메서드를 이미 갖고 있어서,
  * 이 서비스가 "허용되는 전이인가"만 판단하고 실제 반영은 호출부가 기존 메서드로 그대로 수행한다.</p>
  *
  * <p>spring-statemachine의 {@code Action<S,E>}로 재고 복원 같은 부수효과까지 전이 안에 넣는 것도

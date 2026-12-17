@@ -5,7 +5,7 @@
 --          창작자가 등록한 기존 공연은 전부 1번 시즌 하나로 옮기고, 오픈런은 마지막 회차를 종료일로 채운다.
 --          예전 오픈런 예약 변경·요일 스케줄 테이블(open_run_schedule, open_run_schedule_change,
 --          amount_change, ticket_info_change, discount_change)은 코드에서 더 이상 쓰지 않지만 여기서 지우지 않는다 —
---          남은 데이터 확인 후 별도 changeset으로 지운다(TODO.md 참고).
+--          남은 데이터 확인 후 별도 changeset으로 지운다 — `120-drop-legacy-open-run-tables.sql`에서 삭제함.
 CREATE TABLE IF NOT EXISTS performance_season (
     id               BIGSERIAL PRIMARY KEY,
     performance_id   BIGINT    NOT NULL REFERENCES performance(id),

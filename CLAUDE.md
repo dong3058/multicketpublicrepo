@@ -59,14 +59,14 @@ common ──▶ (없음)            공통: 기반 예외·GlobalExceptionHandl
 | Outbox / CDC | 모든 RabbitMQ 발행은 `OutboxEventPublisher` → `outbox_event` → Debezium CDC → `outboxEventQueue` 하나로. `@TransactionalEventListener`·트랜잭션 안 외부 API 동기 호출 신규 금지(응답에 결과 필요한 호출 예외). 실패 이벤트는 `inbox_event`(FAILED). 예외: R2 업로드 완료 웹훅(`R2WebhookController`)은 함께 커밋할 DB 변경이 없어 outbox 없이 `r2.uploadVerification` 큐로 직접 발행(publisher confirm으로 대체) | `docs/OUTBOX_CDC_FLOW_DEV.md` |
 | 공연 시즌 / 오픈런 | `Performance` → `PerformanceSeason` → (`TicketDate`·`TicketInfo`·`Discount`). 활성 시즌 값을 `Performance`에 비정규화(`syncPerformanceSummary`, 매일 00:30 `PerformanceSeasonSyncScheduler`·상세 조회 불일치 감지로 갱신). 일반·오픈런 모두 회차 직접 지정, 예매 가능 일자 지난 시즌은 티켓 값 수정 불가. 수정은 `seasonId`로 대상 시즌, 없으면 오픈런만 새 시즌. 구매 가격·할인·재고 상한은 회차의 시즌 기준. 옛 `*Change` 예약·홀수달 배치는 제거됨 | `docs/PERFORMANCE_FLOW.md` §2·§4 |
 | 연극제·축제 | 축제 공연 공연명 축제명+연도 키로 `festival_group` 묶음, KOPIS 수집 잡 마지막 단계 매일 재계산. 관리자 숨김·합치기 묶음 행에 남겨 재계산 뒤에도 유지 | `docs/FESTIVAL_GROUP_FLOW.md` |
-| 배치 | 파티셔닝 Manager/Worker 구조. `beforeJob()`에서 현재 시각 계산 시 재시작 재계산 방지 가드 | `TODO.md` |
+| 배치 | 파티셔닝 Manager/Worker 구조. `beforeJob()`에서 현재 시각 계산 시 재시작 재계산 방지 가드 | `.claude/skills/domain-rules/SKILL.md` |
 | 파일 업로드 | presigned PUT 발급만, 완료 확인은 R2 Worker 웹훅(`R2WebhookController`) → outbox. 문서의 SQS 코드 확인 없이 부활 금지 | `docs/SQS_TO_R2_WEBHOOK_MIGRATION_REMOVED_CODE.md` |
-| 인증 | 비화이트리스트 창작자는 PENDING + 관리자 승인, 반려 시 회원 하드 삭제. 5회 실패 시 동결. `JwtAuthFilter`의 `COMPLETE` 외 회원 차단을 다른 모듈이 안전성 근거로 씀 | `docs/LOGIN_FLOW_DEV.md` |
+| 인증 | 비화이트리스트 창작자를 PENDING + 관리자 승인으로 보내는 분기는 `MemberService.create`에 주석 처리된 채 남아있음(현재는 예외적으로 전부 즉시 COMPLETE, 의도적 보류 — 복원 시 해당 주석만 해제). 5회 실패 시 동결. `JwtAuthFilter`의 `COMPLETE` 외 회원 차단을 다른 모듈이 안전성 근거로 씀 | `docs/LOGIN_FLOW_DEV.md` |
 | AOP | 창작자 공연/티켓 변경 엔드포인트는 `@IsWriter` 필요 여부 확인(누락 버그 이력). 새 애스펙트는 `AopOrder` 값으로 `@Order`, `HIGHEST_PRECEDENCE` 금지 | `docs/PERFORMANCE_FLOW.md` |
 | 스키마 | Liquibase `db/changelog/changes/*.sql`은 `dev`에서만 적용. `erdcloud-schema.sql`은 참고용 덤프 | — |
 
 ## 작업 시 참고사항
 
-- `TODO.md`: 알려진 미비점·미결 설계 질문. 이상한 코드(주석 처리 `@Scheduled` 등) 의도적 보류인지 먼저 확인.
+- 이상한 코드(주석 처리 `@Scheduled` 등)를 보면 먼저 주변 주석을 읽어 의도적 보류인지 확인.
 - `task.md`: 현 브랜치 작업 목록(이슈 트래커 대체). `.claude/hooks/inject-task.ps1`이 요청마다 컨텍스트 주입.
 - `docs/` 개발자 전용. `*_GUIDE.md`·`*.mmd` 금지. 흐름 = `*_DEV.md`/`*_FLOW.md` 세로 흐름도, 설계 이유 = 코드 주석. 규칙 `.claude/skills/docs-writing/SKILL.md`.

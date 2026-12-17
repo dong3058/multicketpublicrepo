@@ -10,7 +10,7 @@ import java.util.UUID;
 
 // 원래(CDC)는 애플리케이션이 조회 없이 save()만 썼다. 임시(fix/cdcToDataPollingTemp)로
 // OutboxPollingScheduler가 findByPublishedAtIsNullOrderByIdAsc(...)로 이 테이블을 직접 폴링한다 —
-// CDC(OutboxCdcEngine)가 되돌아오면 이 조회 메서드도 함께 되돌린다(TODO.md 참고).
+// CDC(OutboxCdcEngine)가 되돌아오면 이 조회 메서드도 함께 되돌린다(자세한 배경은 docs/OUTBOX_CDC_FLOW_DEV.md 참고).
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> {
 
     List<OutboxEvent> findByPublishedAtIsNullOrderByIdAsc(Pageable pageable);

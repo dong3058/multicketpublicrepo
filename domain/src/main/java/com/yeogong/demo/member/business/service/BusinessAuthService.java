@@ -58,8 +58,8 @@ import java.util.UUID;
  * 소유주로 쓴다. 타인 명의 계좌를 요청 필드로 흉내 낼 방법 자체를 없앤 것이며, {@code Member.name}이
  * 없다는 것은 본인인증 미완료를 의미하므로 계좌 인증을 진행할 수 없다. 이니시스 계좌인증(STEP1
  * flgFixedUser=Y — 프론트엔드가 구성)이 바로 이 실명과 계좌·은행코드·생년월일이 실제로 일치하는지를
- * 확인해준다 — PortOne {@code AccountClient}가 하던 "계좌 실소유주 확인"을 대체한다(TODO.md의 관련
- * 트레이드오프 항목 참고).</p>
+ * 확인해준다 — PortOne {@code AccountClient}가 하던 "계좌 실소유주 확인"을 대체한다(미확정 가정값은
+ * {@code docs/BUSINESS_AUTH_ACCOUNT_VERIFICATION_DEV.md} 참고).</p>
  *
  * <p>{@link #initiateSubmit}/{@link #initiateUpdate}/{@link #confirmVerification}가 이 2단계 플로우의
  * 유일한 진입점이다 — PortOne 단일 단계 등록/수정(구 {@code submit}/{@code update})은 이 acctchk

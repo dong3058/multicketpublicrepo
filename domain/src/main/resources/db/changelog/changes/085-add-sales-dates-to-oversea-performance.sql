@@ -3,7 +3,7 @@
 -- changeset yeogong:085-add-sales-dates-to-oversea-performance
 -- comment: 해외 공연(oversea_performance)에 Ticketmaster 상세 API의 sales.public.start/endDateTime
 --          (예매 가능 기간)을 기록할 컬럼을 추가한다. 공연 자체 날짜(start_date/end_date)와는 별개
---          값이고, 아직 조회 필터링에는 쓰지 않고 기록만 해두는 단계다(TODO.md 참고).
+--          값이고, 아직 조회 필터링에는 쓰지 않고 기록만 해두는 단계다.
 ALTER TABLE oversea_performance ADD COLUMN IF NOT EXISTS sales_start_date TIMESTAMP;
 ALTER TABLE oversea_performance ADD COLUMN IF NOT EXISTS sales_end_date TIMESTAMP;
 

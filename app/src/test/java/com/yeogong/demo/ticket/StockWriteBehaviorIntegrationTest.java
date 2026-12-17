@@ -495,24 +495,6 @@ class StockWriteBehaviorIntegrationTest {
         }
 
         @Test
-        @DisplayName("batchFailIfPendingAndNotify(PENDING, PortOne 실패 웹훅) → FAIL·결제액/환불액 0, 재고 복원, 알림 1건")
-        void webhookFailed_pending() {
-            givenPerformance(UNIT_PRICE, TOTAL_SEATS);
-            Member member = givenMember(true);
-            Long orderId = purchase(member, 1L, null).order().getOrderId();
-
-            Optional<PaymentCancelResult> result = paymentTransactionService.batchFailIfPendingAndNotify(orderId);
-
-            assertThat(result).isPresent();
-            Map<String, Object> o = order(orderId);
-            assertThat(o.get("ticket_order_status")).isEqualTo("FAIL");
-            assertThat(o.get("paid_amount")).isEqualTo(0L);
-            assertThat(o.get("cancel_amount")).isEqualTo(0L);
-            assertThat(amountLeft()).isEqualTo(TOTAL_SEATS);
-            assertThat(notifications(orderId, "PAYMENT_FAIL")).isEqualTo(1);
-        }
-
-        @Test
         @DisplayName("batchFailIfPending(SUCCESS) → 빈 값, 상태·재고·알림 모두 그대로")
         void batchFail_notPending_noop() {
             givenPerformance(UNIT_PRICE, TOTAL_SEATS);

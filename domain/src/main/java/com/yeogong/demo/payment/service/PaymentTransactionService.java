@@ -156,7 +156,7 @@ public class PaymentTransactionService {
      * 계산한 예상 환불액과 일치하는지 체크한다.
      *
      * <p>고객 취소 요청 시점(now)에는 아직 {@code order.cancelAt}이 확정되지 않았으므로(실제 CANCEL 전환은
-     * PortOne 취소 완료 후 웹훅에서 {@link Order#cancelOrder()}가 처리) {@link LocalDateTime#now()}를
+     * PortOne 취소 완료 후 웹훅에서 {@link Order#cancelOrder(LocalDateTime, long)}가 처리) {@link LocalDateTime#now()}를
      * 기준 시각으로 넘겨 같은 정책으로 미리 계산한다.</p>
      *
      * <p>소비자가 직접 취소를 요청하는 경로({@code PaymentService#cancelPayment})는 이제 취소 시점에
@@ -417,11 +417,11 @@ public class PaymentTransactionService {
      */
     public Optional<PaymentCancelResult> batchFailIfPending(Long orderId) {
         // 결제대기 만료 정리·관리자 PENDING 취소 — 전액 환불로 기록
-        return failIfPending(orderId, true);
+        return failIfPending(orderId);
     }
 
-    /** PENDING일 때만 FAIL로 확정한다. 결제 실패는 경로와 상관없이 TICKET_NOTIFICATION(PAYMENT_FAIL)을 함께 적재한다. */
-    private Optional<PaymentCancelResult> failIfPending(Long orderId, boolean fullRefund) {
+    /** PENDING일 때만 FAIL로 확정한다(전액 환불로 기록). 결제 실패는 경로와 상관없이 TICKET_NOTIFICATION(PAYMENT_FAIL)을 함께 적재한다. */
+    private Optional<PaymentCancelResult> failIfPending(Long orderId) {
         ReleasePlan plan = readOnly(() -> orderPort
                 .findByOrderIdAndTicketOrderStatus(orderId, TicketOrderStatus.PENDING)
                 .map(order -> new ReleasePlan(order, TicketOrderStatus.PENDING, ticketDateIdOf(order), List.of(),
@@ -431,11 +431,7 @@ public class PaymentTransactionService {
             return Optional.empty();
         }
         Order order = plan.order();
-        if (fullRefund) {
-            order.failPaymentWithFullRefund();
-        } else {
-            order.failPayment();
-        }
+        order.failPaymentWithFullRefund();
 
         OrderStockPort.ReleaseOutcome outcome = release(plan);
         if (!outcome.claimed()) {
@@ -469,7 +465,7 @@ public class PaymentTransactionService {
     //  묶어, "커밋은 됐는데 알림 발행 단계에서 앱이 죽어 알림이 유실"되는 gap을 없앤다.
     //
     //  알림은 아래 경우에만 보낸다.
-    //  - 결제 실패(FAIL) 확정: 경로와 상관없이 항상(confirmFailAndNotify, batchFailIfPendingAndNotify, batchFailIfPending).
+    //  - 결제 실패(FAIL) 확정: 경로와 상관없이 항상(confirmFailAndNotify, batchFailIfPending).
     //  - 결제완료→취소(SUCCESS→CANCEL): 웹훅이 먼저 잡아 DB에 아직 반영되지 않았던 경우만(webhookConfirmCancelAndNotify).
     //    사용자·관리자 취소처럼 우리 쪽에서 먼저 확정한 정상 절차(confirmCancel)는 보내지 않는다.
     //  - 결제 성공(PENDING→SUCCESS): 웹훅이 먼저 잡아 DB에 아직 반영되지 않았던 경우만(confirmSuccessAndNotify).
@@ -495,12 +491,6 @@ public class PaymentTransactionService {
     public PaymentCancelResult webhookConfirmCancelAndNotify(Long orderId, LocalDateTime cancelledAt,
                                                               long actualCancelledAmount) {
         return webhookConfirmCancel(orderId, cancelledAt, actualCancelledAmount, true);
-    }
-
-    /** [Webhook Transaction.Failed] PENDING→FAIL(금액 0) + TICKET_NOTIFICATION(PAYMENT_FAIL) outbox 적재를 한 문장으로 묶는다. */
-    public Optional<PaymentCancelResult> batchFailIfPendingAndNotify(Long orderId) {
-        // PortOne 결제 실패(Transaction.Failed) 웹훅 전용 — 결제 자체가 없었으므로 결제·환불 금액 0
-        return failIfPending(orderId, false);
     }
 
     /** 수신을 끈·탈퇴한 회원이면 null — 알림 outbox를 적재하지 않는다({@link TicketAlarm#of}). */

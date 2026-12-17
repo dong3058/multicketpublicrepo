@@ -179,7 +179,6 @@ class PaymentWebhookServiceTest {
 
         /** Failed 웹훅이 DB 상태를 바꾸는 메서드를 하나도 부르지 않았는지 — 상태 조회(getOrderStatus)만 허용된다. */
         private void verifyNoOrderMutation() {
-            verify(paymentTransactionService, never()).batchFailIfPendingAndNotify(anyLong());
             verify(paymentTransactionService, never()).batchFailIfPending(anyLong());
             verify(paymentTransactionService, never()).confirmFailAndNotify(anyLong());
             verify(paymentTransactionService, never()).confirmFail(anyLong());

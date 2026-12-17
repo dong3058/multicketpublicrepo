@@ -1,49 +1,33 @@
-# FCM 토큰 ↔ 로그인 세션 연동 (개발자용)
+# FCM 토큰 세션 연동 (개발자용)
 
 > 파일 위치: `docs/FCM_TOKEN_SESSION_DEV.md`
-> 로그인/로그아웃/refresh 세션 자체의 흐름은 [`LOGIN_FLOW_DEV.md`](./LOGIN_FLOW_DEV.md) 참고 — 이
-> 문서는 그 위에 얹힌 FCM 토큰 귀속·발송 설계만 다룬다. 설계 배경(왜 Lua 스크립트로 원자성을
-> 확보했는지, 왜 DB가 순수 장부로 격하됐는지 등)은 문서가 아니라
-> `RedisUserInfoService.attachFcmToken`/`detachFcmToken`/`getFcmSendTargets`,
-> `FcmRepositoryAdvance.recordAcquisition`의 클래스·메서드 주석 참고.
+> 관련 코드: `com.yeogong.demo.fcm.*`, `com.yeogong.demo.redis.*`(세션)
+> 로그인/로그아웃/refresh 세션 자체의 흐름은 [`LOGIN_FLOW_DEV.md`](./LOGIN_FLOW_DEV.md) 참고 — 이 문서는
+> 그 위에 얹힌 FCM 토큰 귀속만 다룬다. 알림 발송(FCM 전송) 자체는
+> [`ALARM_HISTORY_FLOW_DEV.md`](./ALARM_HISTORY_FLOW_DEV.md) §3 참고 — 겹치는 부분은 중복 설명하지 않는다.
+> 설계 이유는 `RedisUserInfoService.attachFcmToken`/`detachFcmToken`/`getFcmSendTargets`,
+> `RedisLuaScript`, `FcmRepositoryAdvance.recordAcquisition`의 클래스·메서드 주석 참고.
 
-## 0. 핵심 원칙
+## 개요
 
-**"지금 이 FCM 토큰이 누구 것인가"라는 질문의 정답은 전부 Redis에 있다.** DB(`fcm_token` 테이블)는
-그 결정에 전혀 관여하지 않고, 언제 등록/소유자 변경이 있었는지만 기록하는 순수 장부다.
+| 항목 | 값 |
+|---|---|
+| "이 FCM 토큰이 지금 누구 것인가"의 정답 | Redis만 — DB `fcm_token`은 (재)등록·소유권 이전 시각만 남기는 순수 장부 |
+| 세션 리스트 키 | `member-refresh-sessions-{memberId}` — FIFO, 최대 `MemberAuthStore.MAX_LOGIN_SESSIONS`(3)개 |
+| 세션 원소 | `SessionEntry{refreshToken, fcmToken, platform}` JSON(로그인 직후 `fcmToken`/`platform`은 `null`) |
+| 소유권 역인덱스 | `fcm-token-owner-{token}` → memberId, TTL 30일(`RedisUserInfoService.LOGIN_SESSION_TTL_SECONDS`) |
+| 기기 구분 | OS가 아니라 refresh 토큰 자체 — 같은 OS라도 다른 기기 로그인이면 별도 세션 |
+| 플랫폼 판별 | 클라이언트 자기신고 아님 — `DeviceTypeResolver`(User-Agent) → `FcmPlatform.from(DeviceType)` |
 
----
-
-## 1. Redis 세션 리스트 — `member-refresh-sessions-{memberId}`
-
-`LOGIN_FLOW_DEV.md` §11의 FIFO 리스트(최대 `RedisUserInfoService.MAX_LOGIN_SESSIONS`(3)개)는
-그대로다. 원소가 refresh JWT 문자열이 아니라 `SessionEntry`를 JSON 직렬화한 값으로 바뀌었다:
-
-```json
-{"refreshToken": "<jwt>", "fcmToken": "<token 또는 null>", "platform": "ANDROID|IOS|WEB|null"}
-```
-
-`fcmToken`/`platform`은 로그인 직후엔 `null`이고 `POST /api/v1/fcm/token` 등록 시점에만 채워진다.
-`RedisUserInfoService.setLoginUserInfo(id, member, refreshToken)` 시그니처는 그대로라, 로그인
-흐름(`LoginFilter`/`CustomOAuth2LoginSuccessHandler`/`SocialAuthService`) 자체는 이 변경으로
-건드리지 않았다.
-
-## 2. 소유권 역인덱스 — `fcm-token-owner-{token}`
-
-| 키 | 값 | TTL |
-|---|---|---|
-| `fcm-token-owner-{token}` | 현재 소유 memberId | 30일(등록/이전 시마다 갱신) |
-
----
-
-## 3. FCM 토큰 등록 — 소유권 이전 흐름
+## 1. FCM 토큰 (재)등록 — 소유권 이전
 
 ```
 POST /api/v1/fcm/token
-  웹: refresh_token 쿠키에서 읽음 / 앱: body { token, refreshToken }
+  웹: refresh_token 쿠키 / 앱: body { token, refreshToken }
         │
         ▼
-deviceType = deviceTypeResolver.resolve(request)
+FcmController.saveToken
+  deviceType = deviceTypeResolver.resolve(request)
         │
         ▼
 FcmService.saveFcmToken(token, refreshToken, deviceType)
@@ -53,87 +37,71 @@ FcmService.saveFcmToken(token, refreshToken, deviceType)
 RedisUserInfoService.attachFcmToken(memberId, refreshToken, token, FcmPlatform.from(deviceType))
         │
         ▼
-RedisLuaScript.attachFcmToken 스크립트 하나로 원자 실행:
-  1. previousOwnerId = GET fcm-token-owner-{token}
-  2. previousOwnerId 있으면 → 그 세션에서 fcmToken/platform을 null로 리셋(로그인 상태는 유지)
-  3. memberId의 세션 리스트에서 refreshToken 일치 원소에 fcmToken/platform 채움
-     └─ 못 찾으면(sessionFound=false) → 아무 것도 갱신하지 않고 종료
-  4. sessionFound == true일 때만 SET fcm-token-owner-{token} = memberId (EX 30일)
+┌─ RedisLuaScript.attachFcmToken (원자 실행) ────────────────────────────────┐
+│ 1. previousOwnerId = GET fcm-token-owner-{token}                          │
+│ 2. previousOwnerId 있으면 → 그 세션 원소에서 fcmToken/platform만 null로 리셋 │
+│    (로그인 상태는 유지, 같은 회원의 다른 세션이어도 동일 규칙)                 │
+│ 3. 이번 세션(memberId의 세션 리스트에서 refreshToken 일치 원소)에            │
+│    fcmToken/platform 기입 — 못 찾으면(sessionFound=false) 아무 것도 안 바꿈 │
+│ 4. sessionFound일 때만 SET fcm-token-owner-{token}=memberId EX 30일        │
+└─────────────────────────────────────────────────────────────────────────┘
         │
-        ▼
-sessionFound == false → log.warn만 남기고 종료(200)
-sessionFound == true  → fcmRepositoryAdvance.recordAcquisition(token, ownershipTransferred)
+        ├─ sessionFound=false → FcmService: log.warn만 남기고 종료(200)
+        └─ sessionFound=true  → FcmRepositoryAdvance.recordAcquisition(token, ownershipTransferred)
+                                    (fcm_token upsert — §데이터 모델)
 ```
 
-**관련 컴포넌트**
-- `RedisUserInfoService.attachFcmToken` — FCM 토큰을 현재 세션에 귀속시키고 필요시 이전 소유자에게서 떼어내는 진입점
-- `RedisLuaScript.attachFcmToken` — 역인덱스 조회·이전 세션 정리·현재 세션 갱신·역인덱스 갱신을 원자 실행하는 Lua 스크립트
-- `FcmRepositoryAdvance.recordAcquisition` — `fcm_token` 테이블(순수 장부, §5)에 등록/소유권 이전 이력 upsert
-
----
-
-## 4. 로그아웃/만료 정리와의 상호작용
-
-- **로그아웃**(`logOutSession`) — 세션 원소를 `LREM`으로 지우며, 그 역인덱스가 **여전히 이 회원을
-  가리킬 때만** 함께 정리한다. `CustomLogOutHandler`는 `FcmService`를 더 이상 호출하지 않는다.
-- **만료 세션 정리**(`purgeExpiredSessions`) — JSON을 파싱해 `refreshToken` JWT 만료 여부로 판단,
-  파싱 실패 원소는 죽은 세션으로 간주해 정리. 지운 세션에 `fcmToken`이 있었다면 역인덱스도 그
-  회원 소유일 때만 함께 지운다(`clearOwnerIndexIfOwnedBy`).
-- **세션 밀림**(로그인 4번째 이상, `RedisLuaScript.setLoginUserInfo`) — `LTRIM`으로 밀려나는 원소에
-  `fcmToken`이 있으면 같은 Lua 스크립트 안에서 역인덱스를 그 회원 소유일 때만 지운다.
-- **회원 탈퇴**(`logOutAllDevices`, `RedisLuaScript.logOutAllDevices`) — 세션 리스트·회원 캐시 키를
-  지우기 전에 세션에 붙은 fcm 토큰의 역인덱스를, 그 회원 소유일 때만 함께 지운다.
-
-## 5. DB — `fcm_token`은 순수 장부
-
-`FcmToken` 엔티티에서 `member`/`platform`/`deleted`/`latest` 필드를 전부 제거했다. 남은 필드:
-
-| 컬럼 | 의미 |
+| 결정 | 내용 |
 |---|---|
-| `token` (유니크) | FCM 토큰 값 자체 — 자연키 |
-| `last_acquired_at` | 마지막 (재)등록 시각 |
-| `ownership_transferred_at` | 소유자가 실제로 바뀐 마지막 시각 |
-| `create_date` | 이 토큰을 시스템이 처음 본 시각(참고용) |
-
-`FcmRepositoryAdvance.recordAcquisition(token, ownershipTransferred)`가 유일한 쓰기 경로(upsert) —
-**DB는 어떤 조회 경로에서도 쓰이지 않는다.** 마이그레이션: `058-fcm-token-become-ledger.sql`.
-
-## 6. 메시징(발송) — Redis에서 읽기
-
-```
-FcmNotificationSender.sendTicketNotificationsFromMq(events)
-        │
-        ▼
-RedisUserInfoService.getFcmSendTargets(notifiableMemberIds)
-  ← StringRedisTemplate.executePipelined로 전체 회원 세션 리스트를 1회 라운드트립 LRANGE
-  ← 회원별 purgeExpiredSessions 후 fcmToken != null인 것만 Map에 담음
-        │
-        ▼
-buildTicketMessage(SessionEntry, event)로 FCM Message 구성 후 발송
-        │
-        ▼ (실패 시 — 무효/미등록 토큰)
-redisUserInfoService.detachFcmToken(token)   ← DB 장부 행은 지우지 않음(과거 등록 이력 보존)
-```
+| sessionFound=false를 에러로 만들지 않음 | access는 살아있는데 refresh 세션이 이미 없어진 드문 경우 — 클라이언트는 다음 재로그인/재발급 때 자연히 재등록 |
+| read-then-write 경쟁 제거 | 역인덱스 조회·이전 세션 정리·현재 세션 갱신·역인덱스 갱신 네 단계를 Lua 하나로 원자 실행 |
 
 **관련 컴포넌트**
-- `RedisUserInfoService.getFcmSendTargets` — 파이프라인으로 전 회원 세션을 1회 조회해 발송 대상만 추림
-- `RedisLuaScript.detachFcmToken` — 무효 토큰을 현재 세션에서 원자적으로 떼어내는 스크립트
+- `FcmController.saveToken` — 웹은 쿠키, 앱은 body에서 refreshToken 추출
+- `RedisUserInfoService.attachFcmToken` — 소유권 이전 진입점
+- `RedisLuaScript.attachFcmToken` — 위 4단계를 원자 실행하는 Lua 스크립트
+- `FcmRepositoryAdvance.recordAcquisition` — `fcm_token`(순수 장부) upsert
 
----
+## 2. FCM 토큰 자동 정리 — 세션 종료 시점
 
-## 7. 알려진 한계
-
-- `logOutSession`은 애플리케이션 레벨 read-then-write(`LRANGE` 후 값 기준 `LREM`)다 — 인덱스 기준이
-  아니라 값 기준이라 다른 요청이 먼저 바꿨다면 조용히 0건 삭제로 끝난다(다음 정리 시점에 처리됨).
-- `saveFcmToken`에서 `sessionFound=false`(access는 살아있는데 refresh 세션이 이미 없어진 경우)를
-  조용히 무시한다 — 클라이언트에 에러를 보여주지 않는 쪽을 택했다. 재검토 여지가 있다.
-- FCM 등록 API가 refresh 토큰을 요구한다(웹: 쿠키, 앱: body) — 클라이언트가 로그인 상태가 아니면
-  이 API를 호출하지 않는다는 전제.
-
-## 8. FCM 토큰 유효성 확인 — `GET /api/v1/fcm/token/valid`
+세션 원소 자체에 fcm 토큰이 함께 저장되므로, 세션을 지우는 모든 경로가 fcm 토큰도 함께 정리한다(별도
+`FcmService` 호출 없음). 역인덱스는 **그 인덱스가 여전히 같은 회원을 가리킬 때만** 지운다(이미 다른
+소유자로 넘어갔다면 그 소유자 쪽 정리를 덮어쓰지 않기 위함).
 
 ```
-GET /api/v1/fcm/token/valid
+POST /api/v1/member/logout (웹: 쿠키 / 앱: body refreshToken)
+        │
+        ▼
+CustomLogOutHandler.onLogoutSuccess
+        │
+        ▼
+RedisUserInfoService.logOutSession(memberId, refreshToken)
+  LRANGE로 일치 원소 찾아 LREM
+        │
+        ├─ 그 원소에 fcmToken 있음 → clearOwnerIndexIfOwnedBy(fcmToken, memberId)
+        └─ 못 찾음(이미 로그아웃/밀림/만료 정리됨) → false 반환, 그대로 종료
+```
+
+| 트리거 | 호출 경로 | fcm 정리 메커니즘 |
+|---|---|---|
+| 세션 밀림(4번째 이상 로그인) | `RedisUserInfoService.setLoginUserInfo` → `RedisLuaScript.setLoginUserInfo`의 `LTRIM` | 밀려나는 원소에 fcmToken 있으면 같은 Lua 안에서 소유자 일치 시 역인덱스 삭제 |
+| 조회 시점 만료 세션 정리 | `purgeExpiredSessions`(로그인/`isActiveSession`/`getFcmSendTargets`가 호출) | JWT 만료·파싱 실패 원소를 `LREM`, 붙어있던 fcmToken은 `clearOwnerIndexIfOwnedBy` |
+| 전체 기기 로그아웃 — 회원 탈퇴(`MEMBER_DELETE` 이벤트) | `RabbitMqManager.processMemberEvent` → `logOutAllDevices` | `RedisLuaScript.logOutAllDevices`가 세션 리스트·회원 캐시 삭제 전에 역인덱스를 소유자 일치 시 함께 삭제 |
+| 전체 기기 로그아웃 — 계정 동결 | `MemberAdvanceRepository.freezeMemberByEmail` → `logOutAllDevices` | 위와 동일 |
+| 전체 기기 로그아웃 — 비밀번호 변경/재설정 | `MemberService.changePassword`/`resetPassword` → `logOutAllDevices` | 위와 동일 |
+
+**관련 컴포넌트**
+- `CustomLogOutHandler` — 현재 기기 세션 하나만 종료(다른 기기 로그인 상태는 유지)
+- `RedisUserInfoService.logOutSession`/`logOutAllDevices` — fcm 정리를 포함한 세션 삭제 진입점
+- `RedisLuaScript.setLoginUserInfo`/`logOutAllDevices` — 역인덱스 조건부 삭제를 포함한 원자 스크립트
+
+## 3. FCM 토큰 유효성 확인 — `GET /api/v1/fcm/token/valid`
+
+```
+GET /api/v1/fcm/token/valid?token=
+        │
+        ▼
+FcmController.checkTokenValidity (security = {})
         │
         ▼
 FcmService.isFcmTokenValid(token) → RedisUserInfoService.isFcmTokenValid(token)
@@ -145,23 +113,74 @@ EXISTS fcm-token-owner-{token}   ← 존재 여부가 곧 "유효하다"
 FcmTokenValidityResponse { valid: boolean }   ← 소유자(memberId)는 노출하지 않음
 ```
 
-**로그인 여부와 무관하게 호출 가능한 free path** — JWT 검증 레이어(`JwtAuthPathPolicy.FREE_PASS_PATH`)와
-인가 레이어(`SecurityConfig.freePath`) 양쪽에 이 경로가 등록돼 있어야 한다(한쪽만 열면 다른 쪽에서
-막힘). 두 레이어가 왜 독립적으로 막을 수 있는지는 `JwtAuthPathPolicy` 클래스 주석 참고.
+| 결정 | 내용 |
+|---|---|
+| 비로그인 호출 허용 | 특정 회원과 무관한 조회라 `JwtAuthPathPolicy.FREE_PASS_PATH`와 `SecurityConfig.freePath` 양쪽에 `/api/v1/fcm/token/valid` 등록(한쪽만 열면 다른 쪽에서 막힘) |
 
-`@Operation(security = {})`는 이 실행 흐름과 무관한 순수 Swagger 표기다 — 빼먹어도 실제 인증 여부는
-바뀌지 않고, 문서상 "로그인 필요"처럼 잘못 보일 뿐이다.
+**관련 컴포넌트**
+- `FcmController.checkTokenValidity` — `@Operation(security = {})`는 Swagger 표기일 뿐 실제 인증 여부와 무관
+- `RedisUserInfoService.isFcmTokenValid` — 역인덱스 `EXISTS` 조회
+
+## 4. 발송 실패 시 무효 토큰 정리
+
+발송 자체(`FcmNotificationSender.sendAlarm`)는 `ALARM_HISTORY_FLOW_DEV.md` §3 참고. 이 문서가 다루는 건
+무효/미등록 토큰을 세션에서 떼어내는 부분뿐이다.
+
+```
+FcmNotificationSender.sendAll
+  firebaseMessaging.sendEach 응답에서 UNREGISTERED/INVALID_ARGUMENT
+        │
+        ▼
+detachQuietly(fcmToken) → RedisUserInfoService.detachFcmToken(fcmToken)
+        │
+        ▼
+┌─ RedisLuaScript.detachFcmToken (원자 실행) ─────────────┐
+│ 1. ownerId = GET fcm-token-owner-{token}, 없으면 종료   │
+│ 2. 그 세션 원소에서 fcmToken/platform을 null로 리셋     │
+│ 3. DEL fcm-token-owner-{token}                         │
+└────────────────────────────────────────────────────────┘
+```
+
+| 결정 | 내용 |
+|---|---|
+| DB 장부 행은 지우지 않음 | `fcm_token`은 과거 등록 이력 보존 목적이라 Redis 정리와 무관 |
+
+**관련 컴포넌트**
+- `FcmNotificationSender.detachQuietly` — 정리 실패해도 로그만 남기고 다음 발송 때 재정리
+- `RedisLuaScript.detachFcmToken` — 조회·세션 정리·역인덱스 삭제를 원자 실행
+
+## 데이터 모델 — `fcm_token`
+
+| 컬럼 | 의미 |
+|---|---|
+| `token` (유니크) | FCM 토큰 값 자체 — 자연키 |
+| `last_acquired_at` | 마지막 (재)등록 시각 — 소유자가 안 바뀐 재등록도 갱신 |
+| `ownership_transferred_at` | 소유자가 실제로 바뀐 마지막 시각 |
+| `create_date` | 이 토큰을 시스템이 처음 본 시각(참고용) |
+
+`FcmRepositoryAdvance.recordAcquisition(token, ownershipTransferred)`가 유일한 쓰기 경로(upsert) —
+DB는 어떤 조회 경로에서도 쓰이지 않는다. `member_id`/`platform`/`deleted`/`latest` 컬럼은
+`058-fcm-token-become-ledger.sql`에서 제거됐다.
 
 ## 관련 파일 목록
 
 | 파일 | 역할 |
 |---|---|
-| `fcm/FcmController.java` | `/api/v1/fcm/token`(POST), `/api/v1/fcm/token/valid`(GET) |
-| `fcm/service/FcmService.java` (domain) | 토큰 등록·유효성 확인 오케스트레이션 |
-| `fcm/service/FcmNotificationSender.java` (infra) | 티켓 알림 FCM 발송(`sendTicketNotificationsFromMq`) |
-| `redis/RedisUserInfoService.java` | 세션·FCM 바인딩의 실질적 소유자(attach/detach/getFcmSendTargets 등) |
-| `redis/RedisLuaScript.java` | attachFcmToken/detachFcmToken 원자 스크립트 |
-| `redis/SessionEntry.java`, `FcmAttachResult.java` | 세션 리스트 원소 / attach 결과 값 객체 |
-| `fcm/FcmToken.java`, `FcmRepositoryAdvance.java` | 순수 장부 엔티티/upsert 저장소 |
-| `security/filter/JwtAuthPathPolicy.java`, `config/SecurityConfig.java` | `/api/v1/fcm/token/valid` free path 등록 |
-| `db/changelog/changes/058-fcm-token-become-ledger.sql` | `fcm_token` 컬럼 정리 마이그레이션 |
+| `app/src/main/java/com/yeogong/demo/fcm/controller/FcmController.java` | `POST /fcm/token`, `GET /fcm/token/valid` |
+| `domain/src/main/java/com/yeogong/demo/fcm/dto/FcmTokenSaveRequest.java`, `FcmTokenValidityResponse.java` | 요청/응답 DTO |
+| `domain/src/main/java/com/yeogong/demo/fcm/service/FcmService.java` | 토큰 등록·유효성 확인 오케스트레이션 |
+| `domain/src/main/java/com/yeogong/demo/fcm/port/FcmPort.java`, `fcm/adapter/FcmPersistenceAdapter.java` | out port·구현(`recordAcquisition`) |
+| `domain/src/main/java/com/yeogong/demo/fcm/repository/FcmRepositoryAdvance.java`, `FcmRepository.java` | `fcm_token` upsert |
+| `domain/src/main/java/com/yeogong/demo/fcm/FcmToken.java` | 순수 장부 엔티티 |
+| `domain/src/main/java/com/yeogong/demo/fcm/FcmPlatform.java` | `DeviceType` → `FcmPlatform` 변환 |
+| `infra/src/main/java/com/yeogong/demo/fcm/service/FcmNotificationSender.java` | 발송(§4 무효 토큰 정리만 이 문서 범위, 발송 자체는 `ALARM_HISTORY_FLOW_DEV.md`) |
+| `infra/src/main/java/com/yeogong/demo/redis/service/RedisUserInfoService.java` | 세션·FCM 바인딩의 실질적 소유자(`attachFcmToken`/`detachFcmToken`/`logOutSession`/`logOutAllDevices`/`getFcmSendTargets`) |
+| `infra/src/main/java/com/yeogong/demo/redis/RedisLuaScript.java` | `attachFcmToken`/`detachFcmToken`/`setLoginUserInfo`/`logOutAllDevices` 원자 스크립트 |
+| `domain/src/main/java/com/yeogong/demo/redis/dto/SessionEntry.java`, `FcmAttachResult.java` | 세션 리스트 원소 / attach 결과 값 객체 |
+| `domain/src/main/java/com/yeogong/demo/member/port/MemberAuthStore.java` | `MAX_LOGIN_SESSIONS` 등 세션 저장소 인터페이스 |
+| `app/src/main/java/com/yeogong/demo/security/handler/CustomLogOutHandler.java` | 현재 기기 세션 종료(§2) |
+| `domain/src/main/java/com/yeogong/demo/member/service/MemberService.java` | 비밀번호 변경/재설정 시 전체 기기 로그아웃(§2) |
+| `domain/src/main/java/com/yeogong/demo/member/repository/MemberAdvanceRepository.java` | 계정 동결 시 전체 기기 로그아웃(§2) |
+| `infra/src/main/java/com/yeogong/demo/config/mq/RabbitMqManager.java` | 회원 탈퇴(`MEMBER_DELETE`) 시 전체 기기 로그아웃(§2) |
+| `app/src/main/java/com/yeogong/demo/security/filter/JwtAuthPathPolicy.java`, `app/src/main/java/com/yeogong/demo/config/web/SecurityConfig.java` | `/api/v1/fcm/token/valid` free path 등록(§3) |
+| `domain/src/main/resources/db/changelog/changes/058-fcm-token-become-ledger.sql` | `fcm_token` 컬럼 정리 마이그레이션 |

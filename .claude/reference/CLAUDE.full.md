@@ -58,14 +58,14 @@ common ──▶ (없음)            공통: 기반 예외·GlobalExceptionHandl
 | 정산 | row 생성은 자동(매일 자정 배치). 지급요청은 관리자 수동 트리거 → `SETTLEMENT_TRANSFER` outbox → 이니시스 지급요청. REQUESTED가 마지막 추적 상태. PortOne 수기 이체는 안 씀 | `docs/SETTLEMENT_FLOW.md` |
 | Outbox / CDC | 모든 RabbitMQ 발행은 `OutboxEventPublisher` → `outbox_event` → Debezium CDC → `outboxEventQueue` 하나로. `@TransactionalEventListener`나 트랜잭션 안 외부 API 동기 호출을 새로 만들지 않는다(응답에 결과가 필요한 호출은 예외). 실패 이벤트는 `inbox_event`(FAILED). 단, R2 업로드 완료 웹훅(`R2WebhookController`)은 짝을 이루는 DB 변경이 없어 outbox를 거치지 않고 `r2.uploadVerification` 큐에 직접 발행하며, outbox의 커밋 보장 대신 브로커 publisher confirm으로 발행 실패를 즉시 호출자에게 알린다 | `docs/OUTBOX_CDC_FLOW_DEV.md` |
 | 공연 시즌 / 오픈런 | `Performance` → `PerformanceSeason` → (`TicketDate`·`TicketInfo`·`Discount`). 활성 시즌 값을 `Performance`에 비정규화하고 매일 00:30 `PerformanceSeasonSyncScheduler`와 상세 조회 불일치 감지가 갱신한다. 일반·오픈런 모두 회차를 직접 지정하고, 예매 가능 일자가 지난 시즌은 티켓 값을 바꿀 수 없다. 수정은 `seasonId`로 대상 시즌을 고르고, 없으면 오픈런만 새 시즌을 만든다. 옛 `*Change` 예약·홀수달 배치는 제거됐다 | `docs/PERFORMANCE_FLOW.md` §2·§4 |
-| 배치 | 파티셔닝된 Manager/Worker 구조. `beforeJob()`에서 현재 시각을 계산하면 재시작 시 재계산하지 않는 가드를 둔다 | `TODO.md` |
+| 배치 | 파티셔닝된 Manager/Worker 구조. `beforeJob()`에서 현재 시각을 계산하면 재시작 시 재계산하지 않는 가드를 둔다 | `.claude/skills/domain-rules/SKILL.md` |
 | 파일 업로드 | presigned PUT 발급만, 완료 확인은 R2 Worker 웹훅(`R2WebhookController`) → outbox. 문서에 있는 SQS 코드를 확인 없이 되살리지 않는다 | `docs/SQS_TO_R2_WEBHOOK_MIGRATION_REMOVED_CODE.md` |
-| 인증 | 비화이트리스트 창작자는 PENDING + 관리자 승인, 반려 시 회원 하드 삭제. 5회 실패 시 동결. `JwtAuthFilter`가 `COMPLETE` 아닌 회원을 막는 것을 다른 모듈이 안전성 근거로 쓴다 | `docs/LOGIN_FLOW_DEV.md` |
+| 인증 | 비화이트리스트 창작자를 PENDING + 관리자 승인으로 보내는 분기는 `MemberService.create`에 주석 처리된 채 남아있다(현재는 예외적으로 전부 즉시 COMPLETE, 의도적 보류 — 복원 시 해당 주석만 해제). 5회 실패 시 동결. `JwtAuthFilter`가 `COMPLETE` 아닌 회원을 막는 것을 다른 모듈이 안전성 근거로 쓴다 | `docs/LOGIN_FLOW_DEV.md` |
 | AOP | 창작자 공연/티켓 변경 엔드포인트는 `@IsWriter` 필요 여부 확인(누락 버그 이력). 새 애스펙트는 `AopOrder` 값으로 `@Order`, `HIGHEST_PRECEDENCE` 금지 | `docs/PERFORMANCE_FLOW.md` |
 | 스키마 | Liquibase `db/changelog/changes/*.sql`은 `dev`에서만 적용. `erdcloud-schema.sql`은 참고용 덤프 | — |
 
 ## 작업 시 참고사항
 
-- `TODO.md`: 알려진 미비점·미결 설계 질문. 이상해 보이는 코드(주석 처리된 `@Scheduled` 등)는 의도적으로 미룬 것인지 먼저 확인한다.
+- 이상해 보이는 코드(주석 처리된 `@Scheduled` 등)는 주변 주석을 먼저 읽어 의도적으로 미룬 것인지 확인한다.
 - `task.md`: 이번 브랜치의 작업 목록(이슈 트래커 대신). `.claude/hooks/inject-task.ps1`이 요청마다 컨텍스트에 붙인다.
 - `docs/`는 개발자 전용. `*_GUIDE.md`·`*.mmd`는 만들지 않는다. 흐름은 `*_DEV.md`/`*_FLOW.md`에 세로 흐름도로, 설계 이유는 코드 주석에 둔다. 규칙은 `.claude/skills/docs-writing/SKILL.md`.

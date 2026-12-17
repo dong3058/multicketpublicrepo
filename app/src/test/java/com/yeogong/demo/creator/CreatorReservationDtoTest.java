@@ -132,7 +132,7 @@ class CreatorReservationDtoTest {
         @Test
         @DisplayName("전액 취소 후에는 paidAmount=0, cancelAmount=원금 → paymentAmount는 원금으로 복원된다")
         void fullyCancelled_paymentAmountReconstructedFromCancelAmount() {
-            // Order.cancelOrder()가 전액환불 처리하면 paidAmount는 0, cancelAmount는 원래 결제액이 된다.
+            // Order.cancelOrder(LocalDateTime, long)이 전액환불 처리하면 paidAmount는 0, cancelAmount는 원래 결제액이 된다.
             CreatorReservationDto d = new CreatorReservationDto(
                     "pk-1", "a@b.com", "010-1234-5678",
                     ANY_DATE, 2L, 0L, 10_000L, 0L, ANY_ORDER_DATE, TicketOrderStatus.CANCEL, BigDecimal.ZERO);

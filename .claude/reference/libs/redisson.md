@@ -14,5 +14,5 @@
 
 ## 현재 동시성 방어는 JVM 락 (단일 인스턴스 전제)
 - `MemberPurchaseLock`(회원 단위 예매, 7초 대기), `OrderStatusLock`(주문 상태 변경, 키는 항상 orderId, 30초 대기).
-- 인스턴스를 2대 이상으로 늘리기 전에 위 분산 락 입구로 바꿔야 한다(TODO.md). 그 전까지 최종 방어선은 조건부 UPDATE(`jpa-locking.md`).
+- 인스턴스를 2대 이상으로 늘리기 전에 위 분산 락 입구로 바꿔야 한다. 그 전까지 최종 방어선은 조건부 UPDATE(`jpa-locking.md`).
 - 새 JVM 락은 `ReentrantLock`(가상 스레드 pinning 방지) + 참조 카운트로 키 정리. 시간·크기 만료 캐시에 락 객체를 두지 않는다.

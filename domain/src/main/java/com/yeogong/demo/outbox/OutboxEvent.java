@@ -63,7 +63,7 @@ public class OutboxEvent extends BaseTime {
     }
 
     // 임시(fix/cdcToDataPollingTemp) — OutboxPollingScheduler 전용. CDC(OutboxCdcEngine)가 되돌아오면
-    // 이 필드/메서드도 함께 되돌린다(TODO.md 참고).
+    // 이 필드/메서드도 함께 되돌린다(자세한 배경은 docs/OUTBOX_CDC_FLOW_DEV.md 참고).
     public void markPublished() {
         this.publishedAt = LocalDateTime.now();
     }

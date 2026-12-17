@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * {@link Order#cancelOrder()} — 관람일까지 남은 일수에 따른 환불 비율 계산 검증.
+ * {@link Order#calculateRefundAmount(LocalDateTime)} — 관람일까지 남은 일수에 따른 환불 비율 계산 검증.
  *
  * <h3>정책</h3>
  * <table>
@@ -51,6 +51,12 @@ class OrderTest {
         return order;
     }
 
+    /** {@code calculateRefundAmount}로 계산한 정책상 환불액을 그대로 {@code cancelOrder(LocalDateTime, long)}에 반영한다. */
+    private void cancelAtPolicyRate(Order order) {
+        LocalDateTime now = LocalDateTime.now();
+        order.cancelOrder(now, order.calculateRefundAmount(now));
+    }
+
     @Nested
     @DisplayName("예매 후 24시간이 지난 뒤 취소 — 관람일까지 남은 일수에 따른 비율만 적용")
     class DayBasedTiers {
@@ -62,7 +68,7 @@ class OrderTest {
                     LocalDateTime.now().minusDays(30),
                     LocalDateTime.now().plusDays(10));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isEqualTo(10_000L);
             assertThat(order.getPaidAmount()).isZero();
@@ -75,7 +81,7 @@ class OrderTest {
                     LocalDateTime.now().minusDays(30),
                     LocalDateTime.now().plusDays(8));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isEqualTo(9_000L);
             assertThat(order.getPaidAmount()).isEqualTo(1_000L);
@@ -88,7 +94,7 @@ class OrderTest {
                     LocalDateTime.now().minusDays(30),
                     LocalDateTime.now().plusDays(5));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isEqualTo(8_000L);
             assertThat(order.getPaidAmount()).isEqualTo(2_000L);
@@ -101,7 +107,7 @@ class OrderTest {
                     LocalDateTime.now().minusDays(30),
                     LocalDateTime.now().plusDays(2));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isEqualTo(7_000L);
             assertThat(order.getPaidAmount()).isEqualTo(3_000L);
@@ -138,7 +144,7 @@ class OrderTest {
                     LocalDateTime.now().minusDays(30),
                     LocalDateTime.now().minusHours(1));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isZero();
             assertThat(order.getPaidAmount()).isEqualTo(10_000L);
@@ -156,7 +162,7 @@ class OrderTest {
                     LocalDateTime.now().minusHours(1),
                     LocalDateTime.now().plusDays(5));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isEqualTo(10_000L);
             assertThat(order.getPaidAmount()).isZero();
@@ -169,7 +175,7 @@ class OrderTest {
                     LocalDateTime.now().minusHours(1),
                     LocalDateTime.now().plusDays(3));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isEqualTo(10_000L);
             assertThat(order.getPaidAmount()).isZero();
@@ -182,7 +188,7 @@ class OrderTest {
                     LocalDateTime.now().minusHours(1),
                     LocalDateTime.now().plusDays(2));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isEqualTo(7_000L);
             assertThat(order.getPaidAmount()).isEqualTo(3_000L);
@@ -195,7 +201,7 @@ class OrderTest {
                     LocalDateTime.now().minusHours(25),
                     LocalDateTime.now().plusDays(5));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isEqualTo(8_000L);
             assertThat(order.getPaidAmount()).isEqualTo(2_000L);
@@ -213,7 +219,7 @@ class OrderTest {
                     LocalDateTime.now().minusDays(30),
                     LocalDateTime.now().plusDays(10));
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(order.getCancelAmount()).isZero();
             assertThat(order.getPaidAmount()).isZero();
@@ -221,24 +227,11 @@ class OrderTest {
     }
 
     @Nested
-    @DisplayName("failPayment — 결제 미완결(FAIL)은 일수 비율과 무관하게 결제·환불 금액을 모두 0으로 고정")
+    @DisplayName("failPaymentWithFullRefund — 결제대기(PENDING)가 FAIL로 귀결될 때는 일수 비율과 무관하게 항상 전액 환불(FAIL로 귀결되는 경로는 이 메서드 하나뿐)")
     class AdminLevelFail {
 
         @Test
-        @DisplayName("관람일이 임박했어도(당일) failPayment는 결제·환불 금액을 0으로 만든다")
-        void failPayment_zeroAmounts_regardlessOfDaysUntilPerformance() {
-            Order order = buildOrder(10_000L,
-                    LocalDateTime.now().minusDays(30),
-                    LocalDateTime.now().plusHours(1));
-
-            order.failPayment();
-
-            assertThat(order.getCancelAmount()).isZero();
-            assertThat(order.getPaidAmount()).isZero();
-        }
-
-        @Test
-        @DisplayName("failPaymentWithFullRefund(결제대기 취소)는 관람일 임박과 무관하게 전액 환불로 기록한다")
+        @DisplayName("관람일이 임박했어도(당일) 전액 환불로 기록한다")
         void failPaymentWithFullRefund_alwaysFullRefund() {
             Order order = buildOrder(10_000L,
                     LocalDateTime.now().minusDays(30),
@@ -252,23 +245,24 @@ class OrderTest {
         }
 
         @Test
-        @DisplayName("enableDate가 없는(ticketDate 미연결) 주문도 failPayment는 결제·환불 금액을 0으로 만든다")
-        void failPayment_noEnableDate_zeroAmounts() {
+        @DisplayName("enableDate가 없는(ticketDate 미연결) 주문도 관람일 판단 없이 전액 환불로 기록한다")
+        void failPaymentWithFullRefund_noEnableDate_stillFullRefund() {
             Order order = buildOrder(10_000L, LocalDateTime.now().minusDays(1), null);
 
-            order.failPayment();
+            order.failPaymentWithFullRefund();
 
-            assertThat(order.getCancelAmount()).isZero();
+            assertThat(order.getTicketOrderStatus()).isEqualTo(TicketOrderStatus.FAIL);
+            assertThat(order.getCancelAmount()).isEqualTo(10_000L);
             assertThat(order.getPaidAmount()).isZero();
         }
     }
 
     @Nested
-    @DisplayName("calculateRefundAmount(asOf) — cancelOrder() 실행 전(cancelAt=null)에도 예상 환불액을 미리 계산할 수 있다")
+    @DisplayName("calculateRefundAmount(asOf) — cancelOrder(LocalDateTime, long) 실행 전(cancelAt=null)에도 예상 환불액을 미리 계산할 수 있다")
     class PreviewRefundAmount {
 
         @Test
-        @DisplayName("취소 확정 전(cancelAt=null)에 now 기준으로 미리 계산해도 실제 cancelOrder() 결과와 같다")
+        @DisplayName("취소 확정 전(cancelAt=null)에 now 기준으로 미리 계산해도 실제 cancelOrder(LocalDateTime, long) 결과와 같다")
         void previewMatchesActualCancelOrderResult() {
             Order order = buildOrder(10_000L,
                     LocalDateTime.now().minusDays(30),
@@ -277,7 +271,7 @@ class OrderTest {
             long preview = order.calculateRefundAmount(LocalDateTime.now());
             assertThat(order.getCancelAt()).isNull(); // 미리보기 호출은 상태를 바꾸지 않는다
 
-            order.cancelOrder();
+            cancelAtPolicyRate(order);
 
             assertThat(preview).isEqualTo(8_000L);
             assertThat(order.getCancelAmount()).isEqualTo(preview);

@@ -28,8 +28,9 @@ public class ReservationOrderAggDto {
      *                     날짜 기반 취소 위약금(환불되지 않고 남는 부분)도 이미 여기 포함되어 있다 —
      *                     별도 취소수수료 필드로 다시 빼면 이중 차감이 된다({@link ReservationSessionSummaryDto}).
      * @param cancelAmount 해당 회차의 {@code SUM(order.cancel_amount)} — 환불된 금액 합계.
-     *                     {@code Order.cancelOrder()}가 관람일까지 남은 일수 기반 환불 비율을 반영해
-     *                     취소 시점에 확정한 값이라 여기서 다시 계산하지 않는다.
+     *                     관람일까지 남은 일수 기반 환불 비율({@code Order#calculateRefundAmount})로 미리 계산한
+     *                     값을 {@code Order.cancelOrder(LocalDateTime, long)}이 취소 시점에 그대로 확정한
+     *                     값이라 여기서 다시 계산하지 않는다.
      * @param discountAmount 해당 회차의 {@code SUM(order.discount_amount)} — 할인 금액 합계(참고용
      *                     표시 항목, 정산액 계산에는 쓰이지 않는다 — 할인은 이미 paidAmount 계산 전에
      *                     반영돼 있다). 이 컬럼이 생기기 전 과거 주문은 null이라 DB에서 0으로 coalesce된다.

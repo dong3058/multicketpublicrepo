@@ -5,7 +5,7 @@ package com.yeogong.demo.outbox.cdc;
 // 발행한다(Batch Job/Step 없이 @Transactional 메서드 하나). 아래 클래스 코드/관련 cdc.*
 // 환경변수(application-dev.yaml, docker-compose.yml)는 지우지 않고 그대로 남겨뒀다 — 되돌릴 때는
 // 이 주석을 풀고 OutboxPollingScheduler와 OutboxEvent.publishedAt(및 관련 마이그레이션 064)만
-// 정리하면 된다. 자세한 배경은 docs/OUTBOX_CDC_FLOW_DEV.md, TODO.md 참고.
+// 정리하면 된다. 자세한 배경은 docs/OUTBOX_CDC_FLOW_DEV.md 참고.
 //
 // import com.fasterxml.jackson.databind.JsonNode;
 // import com.fasterxml.jackson.databind.ObjectMapper;

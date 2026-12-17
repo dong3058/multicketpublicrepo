@@ -215,7 +215,7 @@ public class KopisDailyBatchConfig {
      * <p>{@code NOT EXISTS} 절은 재시작 시 복구의 핵심이다 — {@code ticketExtractWorkerStep}은
      * 청크(100건)마다 별도 트랜잭션으로 커밋되므로, 파티션 중간에 죽은 뒤 재시작하면(Reader가
      * {@code saveState(false)}라 그 파티션을 처음부터 다시 읽는다) 이미 커밋된 주문까지 또 뽑혀
-     * {@code KopisOutboundItem}에 중복 INSERT될 수 있었다(TODO.md 참고). 이미 이 gubun/targetDate로
+     * {@code KopisOutboundItem}에 중복 INSERT될 수 있었다. 이미 이 gubun/targetDate로
      * 한 행이라도 스테이징된 주문은 애초에 다시 뽑지 않도록 걸러, 재처리 자체가 일어나지 않게 한다 —
      * {@code (gubun, target_date, ticket_innb, event_type)} 유니크 제약(changelog 103)은 이 필터를
      * 우회하는 예기치 못한 경로에 대한 2차 방어선이다.</p>

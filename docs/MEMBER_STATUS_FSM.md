@@ -45,39 +45,46 @@
 | FROZEN | BAN | BANNED |
 | COMPLETE | DELETE | DELETED |
 
-정의되지 않은 조합(PENDING→FROZEN/BANNED/DELETED, COMPLETE→PENDING, BANNED→그 외, DELETED→그 외 등)은 전부 거부된다.
-가입 거절(PENDING creator 반려)은 이 상태 머신을 거치지 않고 회원 row 삭제로 처리한다 —
-[`INQUIRY_STATUS_FSM.md`](INQUIRY_STATUS_FSM.md) 참고.
+| 결정 | 내용 |
+|---|---|
+| 미정의 전이 | 위 표에 없는 조합(PENDING→FROZEN/BANNED/DELETED, COMPLETE→PENDING, BANNED→그 외, DELETED→그 외 등)은 전부 거부 |
+| 가입 거절 | PENDING creator 반려는 이 상태 머신을 거치지 않고 회원 row 삭제로 처리([`INQUIRY_STATUS_FSM.md`](INQUIRY_STATUS_FSM.md)) |
 
 **관련 컴포넌트**
 - `MemberStateMachineConfig` — 전이 규칙 선언(`@EnableStateMachineFactory`)
 - `MemberStatusTransitionService.transition` — 전이 검증 + `Member.updateMemberStatus()` 반영까지 수행
 - `MemberEvent` — APPROVE/FREEZE/UNFREEZE/BAN/DELETE
 
----
-
-## 구현 구조
-
-```
-com.yeogong.demo.member.domain.MemberEvent          상태 전이 이벤트 (APPROVE / FREEZE / UNFREEZE / BAN / DELETE)
-com.yeogong.demo.config.MemberStateMachineConfig     전이 규칙 선언 (@EnableStateMachineFactory)
-com.yeogong.demo.member.service.MemberStatusTransitionService
-                                                       StateMachineFactory로 회원의 현재 상태를 복원 →
-                                                       이벤트 전송 → 거부되면 예외, 승인되면 Member.updateMemberStatus()
-com.yeogong.demo.member.exception.InvalidMemberStatusTransitionException
-                                                       IllegalArgumentException 하위 — GlobalExceptionHandler가
-                                                       기존 IllegalArgumentException 핸들러로 400 처리
-```
-
 ## 호출부
 
 | 호출부 | 이벤트 | 비고 |
 |---|---|---|
-| `AdminService.changeMemberStatus` | 관리자가 지정 | `InquiryUpdateRequest.memberEvent`. FREEZE면 `recordFreeze(ADMIN)` |
-| `InquiryService.updateInquiry` (MEMBER_STATUS + COMPLETE) | 관리자가 지정 | FREEZE면 `recordFreeze(ADMIN)` |
-| `MemberAdvanceRepository.freezeMemberByEmail` | FREEZE 고정 | 로그인 5회 실패(`LoginFilter`, `LOGIN_FAILURE`) 또는 비밀번호 재설정 인증 5회 실패(`MailService`, `PASSWORD_RESET_FAILURE`) 시 호출. 전이 후 `recordFreeze(reason)` |
+| `AdminService.changeMemberStatus` | 관리자가 지정 | `AdminMemberChangeRequest.event`(APPROVE/FREEZE/UNFREEZE/BAN만 허용). FREEZE면 `recordFreeze(ADMIN)` |
+| `InquiryService.updateInquiry` (MEMBER_STATUS + COMPLETE) | 관리자가 지정 | `InquiryUpdateRequest.memberEvent`. FREEZE면 `recordFreeze(ADMIN)` |
+| `MemberAdvanceRepository.freezeMemberByEmail` | FREEZE 고정 | 로그인 5회 실패(`LoginFilter`, `LOGIN_FAILURE`) 또는 비밀번호 재설정 인증 5회 실패(`MailService.checkAuthCodeForPasswordReset`, `PASSWORD_RESET_FAILURE`) 시 호출. 전이 후 `recordFreeze(reason)` |
 | `MailService.unFrozenUser` | UNFREEZE 고정 | 이메일 인증코드로 본인 확인 후 해제 |
 | `MemberService.delete` | DELETE 고정 | 회원 탈퇴(`DELETE /api/v1/member`) — 이후 MQ 후처리가 member row 하드 삭제([`ENTITY_DELETE_CASCADE.md`](ENTITY_DELETE_CASCADE.md) §1) |
 
-`InquiryService`의 MEMBER_STATUS + REJECT 경로는 이 상태 머신을 거치지 않는다 — 승인/거부가 아니라
-회원 row 자체를 삭제하기 때문이다([`INQUIRY_STATUS_FSM.md`](INQUIRY_STATUS_FSM.md) 참고).
+| 결정 | 내용 |
+|---|---|
+| REJECT 경로 제외 | `InquiryService`의 MEMBER_STATUS + REJECT는 승인/거부가 아니라 회원 row 자체를 삭제하므로 이 상태 머신을 거치지 않음([`INQUIRY_STATUS_FSM.md`](INQUIRY_STATUS_FSM.md)) |
+
+## 관련 파일
+
+| 파일 | 역할 |
+|---|---|
+| `member/domain/MemberStatus.java` | 상태 enum(PENDING/COMPLETE/FROZEN/BANNED/DELETED) |
+| `member/domain/MemberEvent.java` | 전이 이벤트 enum(APPROVE/FREEZE/UNFREEZE/BAN/DELETE) |
+| `member/domain/FreezeReason.java` | 동결 사유 enum(LOGIN_FAILURE/PASSWORD_RESET_FAILURE/ADMIN) |
+| `config/statemachine/MemberStateMachineConfig.java` | 전이 규칙 선언(`@EnableStateMachineFactory`) |
+| `member/service/MemberStatusTransitionService.java` | `transition()` — StateMachineFactory로 현재 상태 복원 → 이벤트 전송 → 거부 시 예외, 승인 시 `Member.updateMemberStatus()` |
+| `member/exception/InvalidMemberStatusTransitionException.java` | `IllegalArgumentException` 하위 — `GlobalExceptionHandler` 기존 핸들러로 400 처리 |
+| `member/domain/entity/Member.java` | `updateMemberStatus()`, `recordFreeze()`, `assertUnfreezable()` |
+| `admin/service/AdminService.java` (`changeMemberStatus`) | 관리자 지정 전이 진입점 |
+| `admin/dto/AdminMemberChangeRequest.java` | `event` 필드(APPROVE/FREEZE/UNFREEZE/BAN) |
+| `inquiry/InquiryService.java` (`updateInquiry`) | MEMBER_STATUS + COMPLETE 전이 진입점, REJECT는 회원 row 하드 삭제(이 FSM 밖) |
+| `inquiry/dto/InquiryUpdateRequest.java` | `memberEvent` 필드 |
+| `member/repository/MemberAdvanceRepository.java` (`freezeMemberByEmail`) | FREEZE 고정 전이 + `recordFreeze(reason)` |
+| `security/filter/LoginFilter.java` | 로그인 5회 실패 시 `freezeMemberByEmail(LOGIN_FAILURE)` 호출 |
+| `mail/service/MailService.java` (`checkAuthCodeForPasswordReset`, `unFrozenUser`) | 비밀번호 재설정 5회 실패 시 FREEZE, 인증코드로 UNFREEZE |
+| `member/service/MemberService.java` (`delete`) | DELETE 고정 전이, 이후 outbox로 탈퇴 후처리 발행 |

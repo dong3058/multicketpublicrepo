@@ -592,26 +592,19 @@ class OrderAdvanceRepositoryImplTest {
         }
 
         @Test
-        @DisplayName("단건 상세 조회 — 결제대기 취소로 FAIL이 된 주문은 결제 예정 금액(전액 환불), 결제 실패로 FAIL이 된 주문은 0")
+        @DisplayName("단건 상세 조회 — 결제대기 취소로 FAIL이 된 주문은 결제 예정 금액이 전액 환불로 조회된다")
         void failOrders_byCause() {
             Order pendingCancelled = persistOrder(member, ticketDate, TicketOrderStatus.PENDING);
             pendingCancelled.recordPaidAmount(20_000L);
             pendingCancelled.failPaymentWithFullRefund();
-            Order paymentFailed = persistOrder(member, ticketDate, TicketOrderStatus.PENDING);
-            paymentFailed.recordPaidAmount(20_000L);
-            paymentFailed.failPayment();
             em.flush();
             em.clear();
 
             OrderListDto pendingCancelledDto = orderAdvanceRepository
                     .getOrderByPaymentId(member, pendingCancelled.getPaymentKey()).orElseThrow();
-            OrderListDto paymentFailedDto = orderAdvanceRepository
-                    .getOrderByPaymentId(member, paymentFailed.getPaymentKey()).orElseThrow();
 
             assertThat(pendingCancelledDto.getFinalPaymentAmount()).isEqualTo(20_000L);
             assertThat(pendingCancelledDto.getRefundAmount()).isEqualTo(20_000L);
-            assertThat(paymentFailedDto.getFinalPaymentAmount()).isZero();
-            assertThat(paymentFailedDto.getRefundAmount()).isZero();
         }
 
         @Test
@@ -1021,7 +1014,7 @@ class OrderAdvanceRepositoryImplTest {
             Order order = persistOrder(reserver, ticketDate, TicketOrderStatus.SUCCESS);
             persistPurchaseLog(order, ticketInfoNormal, 1L);  // 10_000
             order.recordPaidAmount(10_000L);
-            order.cancelOrder(); // 전액환불 → paidAmount=0, cancelAmount=10_000
+            order.cancelOrder(LocalDateTime.now(), 10_000L); // 전액환불 → paidAmount=0, cancelAmount=10_000
             em.flush();
             em.clear();
 
@@ -1077,7 +1070,7 @@ class OrderAdvanceRepositoryImplTest {
             assertThat(successDto.getFinalSettlementAmount()).isEqualTo(37_400L);  // 40_000 - 수수료 2_600(6.5%)
 
             Order managedOrder = em.find(Order.class, order.getOrderId());
-            managedOrder.cancelOrder();
+            managedOrder.cancelOrder(LocalDateTime.now(), 40_000L);
             em.flush();
             em.clear();
 
