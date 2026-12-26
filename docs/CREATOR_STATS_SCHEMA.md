@@ -10,10 +10,10 @@
 | 항목 | 값 |
 |---|---|
 | 대상 테이블 | `orders`, `ticket_pur_chase_log` |
-| 비정규화 지점 ① | `orders.performance_id` — `ticket_date.performance_id`와 중복 저장(FK 2개) |
+| 비정규화 지점 ① | `orders.performance_id` — `ticket_date`가 시즌을 거쳐 참조하는 공연과 중복 저장(FK, `ticket_date`엔 `performance_id` 컬럼 없음 — changelog 127) |
 | 비정규화 지점 ② | `orders.enable_date` — `ticket_date.enable_date` 구매 시점 스냅샷 |
 | 비정규화 지점 ③ | `ticket_pur_chase_log` — `ticket_info` FK 없이 `unit_price`/`ticket_type` 스냅샷 |
-| 정합성 근거 | `TicketDate.performance`는 생성 후 불변 → `orders.performance_id`/`ticketDate.performance`가 어긋나지 않음 |
+| 정합성 근거 | `TicketDate`의 소속 시즌(`season_id`)은 생성 후 불변 → `orders.performance_id`/`ticketDate.getPerformance()`(시즌 경유)가 어긋나지 않음 |
 
 ## 1. `orders` — Performance/TicketDate 이중 참조
 
@@ -21,23 +21,18 @@
 ┌─────────────┐
 │ Performance │
 └──────┬──────┘
-       │ id
-       │
-       ├────────────────────────────────┐
-       │                                │ performance_id (FK, 중복 저장)
-┌──────▼──────┐                  ┌──────▼──────────────────┐
-│ TicketDate  │                  │ orders                   │
-│ id          │◀─────────────────┤ ticket_date_id (FK,      │
-│ performance │  ticket_date_id  │   NOT NULL, changelog107)│
-│ enable_date │ ───(구매시점 복사)▶│ enable_date (스냅샷)     │
-└─────────────┘                  │ performance_id (FK, 중복)│
-                                  └──────────────────────────┘
+       │ id ◀── performance_id ── PerformanceSeason ◀── season_id ── TicketDate(id, enable_date)
+       │                                                                    │
+       │                                              ticket_date_id(FK, NOT NULL, changelog107)
+       │                                                                    │
+       ▼                                                                    ▼
+orders.performance_id (FK, 중복 저장)                        orders.ticket_date_id / enable_date(스냅샷)
 ```
 
 | 컬럼 | 비고 |
 |---|---|
 | `orders.ticket_date_id` | FK `ticket_date(id)`, NOT NULL(107). 주문은 항상 회차에 묶임 |
-| `orders.performance_id` | FK `performance(id)`(012 추가). `ticket_date.performance`를 거치지 않고 바로 필터링하기 위한 중복 FK |
+| `orders.performance_id` | FK `performance(id)`(012 추가). `ticket_date`는 시즌(`season_id`)을 거쳐야 공연을 알 수 있어(`performance_id` 컬럼 없음, changelog 127) 바로 필터링하려고 둔 중복 FK |
 | `orders.enable_date` | `ticket_date.enable_date` 구매 시점 스냅샷(024 추가). 회차 일시가 나중에 바뀌어도 주문 당시 값 유지 |
 | `orders.member_id` | FK 없음(`NO_CONSTRAINT`, 089에서 제거). 회원 탈퇴 시 `member` 행이 하드 삭제돼도 주문은 남아야 함 |
 
@@ -85,13 +80,13 @@ TicketInfo (ticket_type, price)        ← FK 없음, 구매 시점에만 값 �
 | `orders` | `idx_orders_status_create_date` | `(ticket_order_status, create_date)` | 관리자 대시보드 오늘 판매 건수 | 124 |
 | `orders` | `idx_orders_ticket_date_status_cover` | `(ticket_date_id, ticket_order_status)` INCLUDE `(order_id, performance_id, paid_at, enable_date)` | 회차별 점유율·추이·D-Day(인덱스 전용 스캔) | 126 |
 | `ticket_pur_chase_log` | `idx_ticket_pur_chase_log_order_count` | `(order_order_id)` INCLUDE `(count)` | 주문→로그 조인(인덱스 전용 스캔), 126에서 099의 단일 인덱스 대체 | 126 |
-| `ticket_date` | `idx_ticket_date_performance_enable_date` | `(performance_id, enable_date)` | 공연+회차일 범위 조회 | 099 |
 
 | 제거된 인덱스/제약 | 시점 | 이유 |
 |---|---|---|
 | `uq_orders_member_ticket_date_active`(087 생성) | 098에서 삭제 | 인당 구매 제한이 "회차당 주문 1건"에서 "회차당 누적 매수"로 바뀜 |
 | `orders_member_id_fkey` | 089에서 삭제 | 회원 탈퇴 하드 삭제 후에도 주문 보존 |
 | `ticket_pur_chase_log.ticket_info_id` FK 컬럼 | 015에서 삭제 | 스냅샷 전환(§2) |
+| `ticket_date`/`ticket_info`/`discount`의 `performance_id` 컬럼·`idx_ticket_date_performance_enable_date` 등 관련 인덱스 | 127에서 삭제 | 비정규화 컬럼 제거(공연 단위 조회는 `season_id` 인덱스 + 시즌 서브쿼리로 대체) |
 | `orders.discount_id` FK 컬럼 | 015에서 삭제 | 할인 스냅샷(`applied_discount_*`)으로 전환 |
 
 ## 데이터 모델
@@ -141,7 +136,7 @@ TicketInfo (ticket_type, price)        ← FK 없음, 구매 시점에만 값 �
 |---|---|
 | `payment/entity/Order.java` | `performance`/`ticketDate`/`enableDate` 중복 저장 엔티티 |
 | `ticket/entity/TicketPurChaseLog.java` | `unitPrice`/`ticketType`/`originalCount` 스냅샷 엔티티 |
-| `ticket/entity/TicketDate.java` | `performance`/`season`/`enableDate`/`amountLeft` — 비정규화 원본 |
+| `ticket/entity/TicketDate.java` | `season`/`enableDate`/`amountLeft` 보유, `getPerformance()`는 시즌 경유 파생값(`performance_id` 컬럼 없음) |
 | `payment/repository/OrderAdvanceRepositoryImpl.java` | 이 구조를 활용하는 실제 집계 쿼리(상세 흐름은 `CREATOR_STATS_QUERY_FLOW.md`) |
 | `db/changelog/changes/001-baseline.sql` | `orders`/`ticket_pur_chase_log` 최초 테이블 정의 |
 | `db/changelog/changes/012-merge-ticket-account-into-performance.sql` | `orders.performance_id` 추가 |
@@ -154,4 +149,5 @@ TicketInfo (ticket_type, price)        ← FK 없음, 구매 시점에만 값 �
 | `db/changelog/changes/108-add-orders-payment-key-unique-and-event-time-indexes.sql` | `payment_key` UNIQUE, `paid_at`/`cancel_at` 부분 인덱스 |
 | `db/changelog/changes/124-add-orders-status-create-date-index.sql` | 관리자 대시보드용 `(status, create_date)` 인덱스 |
 | `db/changelog/changes/126-add-creator-stats-covering-indexes.sql` | 창작자 통계 커버링 인덱스(인덱스 전용 스캔) |
+| `db/changelog/changes/129-drop-ticket-tables-performance-id.sql` | `ticket_date`/`ticket_info`/`discount`의 `performance_id` 컬럼·관련 인덱스 삭제(`orders.performance_id`는 유지) |
 | `docs/CREATOR_STATS_QUERY_FLOW.md` | 이 구조를 쓰는 집계 쿼리 호출 흐름 |

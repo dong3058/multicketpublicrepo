@@ -18,6 +18,8 @@ import com.yeogong.demo.security.service.AppleIdentityTokenVerifier;
 import com.yeogong.demo.security.service.AppleTokenExchangeClient;
 import com.yeogong.demo.security.service.CustomOAuth2Service;
 import com.yeogong.demo.security.service.GoogleTokenExchangeClient;
+import com.yeogong.demo.security.service.KakaoAppTokenVerifier;
+import com.yeogong.demo.security.service.NaverTokenRefreshClient;
 import com.yeogong.demo.util.jwt.JwtUtility;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -51,6 +53,8 @@ public class SocialAuthService {
     private final AppleIdentityTokenVerifier appleIdentityTokenVerifier;
     private final GoogleTokenExchangeClient googleTokenExchangeClient;
     private final AppleTokenExchangeClient appleTokenExchangeClient;
+    private final KakaoAppTokenVerifier kakaoAppTokenVerifier;
+    private final NaverTokenRefreshClient naverTokenRefreshClient;
 
     /**
      * 트랜잭션을 걸지 않는다 — provider 토큰 검증/교환(외부 HTTP)은 DB 커넥션 없이 먼저 끝내고, DB 구간
@@ -106,10 +110,18 @@ public class SocialAuthService {
 
     ResolvedProviderTokens resolveProviderTokens(LoginType provider, String providerToken, String clientRefreshToken) {
         return switch (provider) {
-            // 카카오/네이버는 SDK가 access_token(+선택적으로 refresh_token)을 그대로 주므로 교환이
-            // 필요 없다 — clientRefreshToken을 그대로 통과시킨다(조건부 갱신은 호출부인 login()에서 처리).
-            case KAKAO -> new ResolvedProviderTokens(fetchKakaoAttributes(providerToken), clientRefreshToken);
-            case NAVER -> new ResolvedProviderTokens(fetchNaverAttributes(providerToken), clientRefreshToken);
+            // 카카오는 SDK가 access_token(+선택적으로 refresh_token)을 그대로 주므로 교환이 필요 없다 —
+            // 우리 앱에 발급된 토큰인지만 확인하고 clientRefreshToken을 그대로 통과시킨다.
+            case KAKAO -> {
+                kakaoAppTokenVerifier.verify(providerToken);
+                yield new ResolvedProviderTokens(fetchKakaoAttributes(providerToken), clientRefreshToken);
+            }
+            // 네이버는 access_token의 발급 앱을 조회할 방법이 없다 — 클라이언트가 준 providerToken은 믿지 않고,
+            // refresh_token을 우리 앱 정보로 갱신해 받은 access_token으로만 사용자를 식별한다.
+            case NAVER -> {
+                NaverTokenRefreshClient.NaverTokenResponse refreshed = naverTokenRefreshClient.refresh(clientRefreshToken);
+                yield new ResolvedProviderTokens(fetchNaverAttributes(refreshed.accessToken()), refreshed.refreshToken());
+            }
             // 구글/애플은 providerToken이 access_token이 아니라 1회용 code(serverAuthCode/authorizationCode)다
             // — 서버가 직접 토큰 엔드포인트로 교환해야 refresh_token을 얻을 수 있다.
             case GOOGLE -> {

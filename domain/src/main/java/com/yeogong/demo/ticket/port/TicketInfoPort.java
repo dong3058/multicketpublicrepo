@@ -1,7 +1,6 @@
 package com.yeogong.demo.ticket.port;
 
 import com.yeogong.demo.performance.dto.request.TicketInfoRequest;
-import com.yeogong.demo.ticket.TicketType;
 import com.yeogong.demo.ticket.entity.TicketInfo;
 import java.util.List;
 import java.util.Optional;
@@ -17,7 +16,7 @@ public interface TicketInfoPort {
 
     List<TicketInfo> findBySeasonIdAndDeletedFalse(Long seasonId);
 
-    Optional<TicketInfo> findByTicketDateIdAndTicketType(Long ticketDateId, TicketType ticketType);
+    Optional<TicketInfo> findByTicketDateIdAndTicketType(Long ticketDateId, String ticketType);
 
     Optional<TicketInfo> findById(Long id);
 
@@ -27,5 +26,5 @@ public interface TicketInfoPort {
 
     void softDeleteAllByPerformanceId(Long performanceId);
 
-    void bulkInsert(Long performanceId, Long seasonId, List<TicketInfoRequest> ticketInfos);
+    void bulkInsert(Long seasonId, List<TicketInfoRequest> ticketInfos);
 }

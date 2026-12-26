@@ -25,8 +25,9 @@ public enum RateLimitPolicy {
 
     // 티켓 구매 — 회원별이 아니라 전체 유저 합산 트래픽을 제한한다(global=true). 티켓 오픈 시점의
     // 동시 몰림을 서버 전체 단위로 완만하게 흘려보내는 역할로, 기존에 TicketPurchaseService가 쓰던
-    // 회차 단위 분산락(Redisson)을 대체한다.
-    TICKET_PURCHASE("POST", "/api/v1/ticket/purchase", 100, 1, true);
+    // 회차 단위 분산락(Redisson)을 대체한다. v1·v3 구매가 버킷 하나를 같이 쓰도록 버전 세그먼트를 와일드카드로 둔다
+    // (정책을 나누면 버킷도 나뉘어 전체 허용량이 두 배가 된다).
+    TICKET_PURCHASE("POST", "/api/v*/ticket/purchase", 100, 1, true);
 
     private final String method;
     private final String pathPattern;

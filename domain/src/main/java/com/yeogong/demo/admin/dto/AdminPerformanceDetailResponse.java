@@ -124,7 +124,8 @@ public class AdminPerformanceDetailResponse {
 
     public static AdminPerformanceDetailResponse of(Performance performance,
                                                     com.yeogong.demo.ticket.dto.TicketAccountResponse ticketAccount,
-                                                    List<TicketDateDto> ticketDates) {
+                                                    List<TicketDateDto> ticketDates,
+                                                    Long amount) {
         // member_id는 있는데 member row가 없으면(탈퇴로 하드 삭제) resolved가 비어 있다 — id는 그대로 두고
         // 닉네임만 기본값으로 채운다. KOPIS 공연처럼 애초에 창작자가 없으면 둘 다 null.
         Member member = performance.getMember();
@@ -155,7 +156,7 @@ public class AdminPerformanceDetailResponse {
                 .createDate(performance.getCreateDate())
                 .updateDate(performance.getUpdateDate())
                 .crewInfos(CrewInfoDto.listFrom(performance.getCrewInfos()))
-                .amount(performance.getTicketAmount())
+                .amount(amount)
                 .ticketDates(ticketDates)
                 .ticketInfos(ticketAccount.getTicketInfos() != null
                         ? ticketAccount.getTicketInfos() : List.of())

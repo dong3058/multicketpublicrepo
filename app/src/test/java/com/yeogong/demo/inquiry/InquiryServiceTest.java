@@ -435,6 +435,25 @@ class InquiryServiceTest {
         }
 
         @Test
+        @DisplayName("PERFORMANCE_CHECK → 공연 상세의 총 좌석 수(amount)는 활성 시즌 좌석 수로 채운다")
+        void getAdminDetail_performanceCheck_amountFromCurrentSeason() {
+            Member writer = buildMember(1L, "작성자", "w@test.com");
+            Inquiry inquiry = buildInquiry(1L, writer, InquiryType.PERFORMANCE_CHECK, InquiryStatus.PENDING, 10L);
+            Performance performance = stubNonKopisPerformance(10L);
+            when(inquiryPort.findById(1L)).thenReturn(Optional.of(inquiry));
+            when(performancePort.findPerformanceById(10L)).thenReturn(performance);
+            when(ticketAccountService.getTicketAccountByPerformanceId(10L))
+                    .thenReturn(TicketAccountResponse.of(10L));
+            when(ticketAccountService.getTicketDatesByPerformanceId(10L)).thenReturn(List.of());
+            when(ticketAccountService.findCurrentSeasonAmount(performance)).thenReturn(120L);
+
+            InquiryDetailResponse result = inquiryService.getAdminDetail(1L);
+
+            assertThat(((com.yeogong.demo.admin.dto.AdminPerformanceDetailResponse) result.getRefDetail()).getAmount())
+                    .isEqualTo(120L);
+        }
+
+        @Test
         @DisplayName("응답에 문의 기본 정보(제목·타입·상태·작성자)가 포함된다")
         void getAdminDetail_responseContainsInquiryFields() {
             Member writer = buildMember(1L, "홍길동", "hong@test.com");

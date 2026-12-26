@@ -63,7 +63,7 @@ class ReservationCsvWriterTest {
             String header = content.lines().findFirst().orElse("");
             assertThat(header).contains("NO", "결제상태", "예매번호", "이메일", "전화번호",
                     "주문일", "선택옵션", "수량",
-                    "할인가", "결제금액", "환불금액", "취소수수료", "수수료율", "수수료", "최종정산금액");
+                    "할인가", "결제금액", "환불금액", "취소수수료", "수수료율", "수수료", "최종정산금액", "할인명");
         }
 
         @Test
@@ -156,6 +156,23 @@ class ReservationCsvWriterTest {
             assertThat(cols[8]).isEqualTo("2000");  // 할인가 컬럼 — 결제금액(8000)과 달라야 한다
             assertThat(cols[9]).isEqualTo("8000");  // 결제금액 컬럼
         }
+
+        @Test
+        @DisplayName("할인명 컬럼은 최종정산금액 다음 마지막 칸에 할인별 수량을 출력하고, 할인이 없는 행은 공란이다")
+        void discountSummaryColumn_isLastAndBlankWithoutDiscount() {
+            CreatorReservationDto discounted = dto("pk-40", TicketOrderStatus.SUCCESS);
+            discounted.assignDiscountSummary("국가유공자2 / 학생1");
+            CreatorReservationDto plain = dto("pk-41", TicketOrderStatus.SUCCESS);
+            List<String> lines = csv(List.of(discounted, plain)).lines().skip(1).toList();
+
+            String[] discountedCols = lines.get(0).split(",", -1);
+            String[] plainCols = lines.get(1).split(",", -1);
+            assertThat(discountedCols).hasSize(16);
+            assertThat(discountedCols[14]).isEqualTo("20000");
+            assertThat(discountedCols[15]).isEqualTo("국가유공자2 / 학생1");
+            assertThat(plainCols).hasSize(16);
+            assertThat(plainCols[15]).isEmpty();
+        }
     }
 
     @Nested
@@ -180,6 +197,15 @@ class ReservationCsvWriterTest {
                     PERF_DATE, 1L, 10_000L, 0L, 0L, ORDER_DATE, TicketOrderStatus.SUCCESS, BigDecimal.ZERO);
             String content = csv(List.of(quoteDto));
             assertThat(content).contains("\"say\"\"hi\"\"@test.com\"");
+        }
+
+        @Test
+        @DisplayName("할인명에 쉼표·쌍따옴표가 있어도 한 칸으로 이스케이프된다")
+        void discountSummaryWithCommaAndQuote_isEscaped() {
+            CreatorReservationDto dto = dto("pk-1", TicketOrderStatus.SUCCESS);
+            dto.assignDiscountSummary("청소년, \"학생\"2");
+            String dataLine = csv(List.of(dto)).lines().skip(1).findFirst().orElse("");
+            assertThat(dataLine).endsWith(",\"청소년, \"\"학생\"\"2\"");
         }
 
         @Test

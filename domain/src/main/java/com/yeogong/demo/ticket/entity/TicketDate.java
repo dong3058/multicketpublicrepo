@@ -1,5 +1,6 @@
 package com.yeogong.demo.ticket.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.yeogong.demo.performance.Performance;
 import com.yeogong.demo.performance.entity.PerformanceSeason;
 import jakarta.persistence.*;
@@ -20,10 +21,7 @@ public class TicketDate {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "performance_id")
-    private Performance performance;
-    // 소속 시즌. performance_id는 공연 단위 조회(통계·삭제 등)를 조인 없이 하려고 함께 둔 비정규화 값이다.
+    // 소속 시즌. 공연은 따로 들고 있지 않고 시즌을 거쳐 찾는다 — 공연 id를 함께 두면 시즌의 공연과 어긋날 수 있다.
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "season_id")
     private PerformanceSeason season;
@@ -36,11 +34,19 @@ public class TicketDate {
     private LocalDateTime settledAt;
 
     @Builder
-    public TicketDate(Performance performance, PerformanceSeason season, LocalDateTime enableDate, Long amountLeft) {
-        this.performance = performance;
+    public TicketDate(PerformanceSeason season, LocalDateTime enableDate, Long amountLeft) {
         this.season = season;
         this.enableDate = enableDate;
         this.amountLeft = amountLeft;
+    }
+
+    /**
+     * 이 회차의 공연(시즌이 없으면 null). 시즌은 지연 로딩이라 트랜잭션 밖에서 쓰려면 시즌까지 함께 읽어 둔 회차
+     * (TicketDatePort.findWithPerformanceById)여야 한다.
+     */
+    @JsonIgnore
+    public Performance getPerformance() {
+        return season == null ? null : season.getPerformance();
     }
 
     /**

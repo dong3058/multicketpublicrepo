@@ -20,6 +20,7 @@ import com.yeogong.demo.payment.exception.AlreadyProcessedOrderException;
 import com.yeogong.demo.payment.exception.InvalidOrderStatusTransitionException;
 import com.yeogong.demo.ticket.dto.TicketPurchaseCancelItem;
 import com.yeogong.demo.ticket.entity.TicketPurChaseLog;
+import com.yeogong.demo.ticket.policy.AppliedDiscountNames;
 import com.yeogong.demo.ticket.exception.TicketException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -101,7 +102,7 @@ public class PaymentTransactionService {
     public Order confirmSuccessAndMail(Long orderId, Long authenticatedMemberId, LocalDateTime paidAt,
                                        Long amount, String paymentMethod) {
         Order order = confirmSuccess(orderId, authenticatedMemberId, paidAt, amount, paymentMethod);
-        publishTicketMailEvent(order, EmailType.TICKET_PAYMENT_SUCCESS, order.getPaidAmount());
+        publishTicketMailEvent(order, EmailType.TICKET_PAYMENT_SUCCESS, order.getPaidAmount(), order.getPaidAt());
         return order;
     }
 
@@ -280,7 +281,8 @@ public class PaymentTransactionService {
                         "주문 상태 불일치 - PortOne 취소 완료 후 DB 처리 실패 (orderId=" + orderId + ")");
             }
             // 사용자·관리자 취소 모두 이 경로로 확정된다 — 웹훅이 먼저 잡은 취소(webhookConfirmCancel)는 메일 대상이 아니다.
-            List<OutboxEvent> events = ticketMailPayload(order, EmailType.TICKET_CANCEL, refundAmount)
+            // 구매 로그 수량은 release가 0으로 지우므로, 메일 본문(매수·상품 금액)은 그 전인 여기서 만든다.
+            List<OutboxEvent> events = ticketMailPayload(order, EmailType.TICKET_CANCEL, refundAmount, cancelledAt)
                     .map(payload -> List.of(outboxEventPublisher.prepare(OutboxEventType.TICKET_MAIL, payload)))
                     .orElse(List.of());
             return new ReleasePlan(order, observed, ticketDateIdOf(order), events, null);
@@ -498,17 +500,31 @@ public class PaymentTransactionService {
         return TicketAlarm.of(order, kind).orElse(null);
     }
 
-    private void publishTicketMailEvent(Order order, EmailType mailType, long amount) {
-        ticketMailPayload(order, mailType, amount)
+    private void publishTicketMailEvent(Order order, EmailType mailType, long amount, LocalDateTime occurredAt) {
+        ticketMailPayload(order, mailType, amount, occurredAt)
                 .ifPresent(payload -> outboxEventPublisher.publish(OutboxEventType.TICKET_MAIL, payload));
     }
 
-    /** 회원이 이메일 알림을 껐으면 빈 값 — 메일을 적재하지 않는다. */
-    private Optional<TicketMailEvent> ticketMailPayload(Order order, EmailType mailType, long amount) {
+    /**
+     * 회원이 이메일 알림을 껐으면 빈 값 — 메일을 적재하지 않는다. 지연 로딩 연관(회원·공연)과 구매 로그를 읽으므로
+     * 호출부 트랜잭션 안에서 불러야 한다.
+     */
+    private Optional<TicketMailEvent> ticketMailPayload(Order order, EmailType mailType, long amount,
+                                                        LocalDateTime occurredAt) {
         Member member = order.getMember();
         if (!Boolean.TRUE.equals(member.getEmailNotificationEnabled())) {
             log.info("이메일 알림 수신 비활성화 - 예매 안내 메일 생략, orderId={}, type={}", order.getOrderId(), mailType);
             return Optional.empty();
+        }
+        // 매수·상품 금액은 취소돼도 바뀌지 않는 originalCount로 센다 — count는 취소 시 0으로 지워진다.
+        long ticketCount = 0L;
+        long originalAmount = 0L;
+        // 할인명을 구매 요청에 담긴 순서대로 이어 붙이려고 id 순으로 읽는다.
+        List<TicketPurChaseLog> purchaseLogs =
+                ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc(order.getOrderId());
+        for (TicketPurChaseLog purchaseLog : purchaseLogs) {
+            ticketCount += purchaseLog.getOriginalCount();
+            originalAmount += purchaseLog.getUnitPrice() * purchaseLog.getOriginalCount();
         }
         return Optional.of(new TicketMailEvent(
                 mailType,
@@ -516,7 +532,19 @@ public class PaymentTransactionService {
                 member.getNickName(),
                 order.getPerformance().getTitle(),
                 order.getEnableDate(),
-                amount));
+                amount,
+                order.getPaymentKey(),
+                order.resolveBuyerName(),
+                order.getPerformance().getVenue_name(),
+                ticketCount,
+                AppliedDiscountNames.join(purchaseLogs.stream()
+                        .map(l -> new AppliedDiscountNames.AppliedDiscount(
+                                l.getAppliedDiscountType(), l.getAppliedDiscountValue(), l.getAppliedDiscountName()))),
+                order.getPaymentMethod(),
+                occurredAt,
+                originalAmount,
+                order.resolveDiscountAmount(),
+                order.getOriginalPaidAmount()));
     }
 
     // ── 재고를 되돌리는 경로(confirmFail·confirmCancel·webhookConfirmCancel·failIfPending) 공통 ──────────────

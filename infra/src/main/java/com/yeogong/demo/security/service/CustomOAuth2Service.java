@@ -58,6 +58,7 @@ public class CustomOAuth2Service extends DefaultOAuth2UserService {
         log.info("{}-유저가 로그인 시도", response.getProvider());
         // 1차: provider 계정 자체(loginType+providerId)로 식별 — 이메일보다 더 정확한 동일 계정 판별 기준.
         // 2차: 1차에서 못 찾았을 때만 이메일로 폴백(이메일 기준 중복 가입 방지·계정 충돌 감지용).
+        // 이메일로 찾은 계정의 제공자가 다르면 assertSocialLoginAllowed가 거부한다.
         Optional<Member> member = memberPort.findByLoginTypeAndProviderId(response.getProvider(), response.getProviderId());
         if (member.isEmpty()) {
             member = memberPort.findByEmail(response.getEmail());
@@ -65,7 +66,7 @@ public class CustomOAuth2Service extends DefaultOAuth2UserService {
 
         if (member.isPresent()) {
             Member resolved = member.get();
-            resolved.assertSocialLoginAllowed();
+            resolved.assertSocialLoginAllowed(response.getProvider());
             if (resolved.isFrozen()) {
                 mailService.sendFrozenAuthCode(resolved.getEmail());
                 throw new MailAuthError(MailAuthError.FROZEN_MESSAGE);

@@ -1,14 +1,12 @@
 package com.yeogong.demo.ticket.repository;
 
 import com.yeogong.demo.payment.entity.TicketOrderStatus;
-import com.yeogong.demo.ticket.TicketType;
 import com.yeogong.demo.ticket.entity.TicketPurChaseLog;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
-import java.util.Optional;
 
 public interface TicketPurChaseLogRepository extends JpaRepository<TicketPurChaseLog, Long> {
 
@@ -24,8 +22,6 @@ public interface TicketPurChaseLogRepository extends JpaRepository<TicketPurChas
      * ({@code KopisTicketExtractionService.buildItems} 참고).
      */
     List<TicketPurChaseLog> findByOrder_OrderIdOrderByIdAsc(Long orderId);
-
-    Optional<TicketPurChaseLog> findByOrder_OrderIdAndTicketType(Long orderId, TicketType ticketType);
 
     /**
      * 회원이 특정 회차에 대해 주어진 상태(PENDING/SUCCESS)의 주문으로 예매한 누적 매수. 부분 취소된 주문은

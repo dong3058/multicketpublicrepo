@@ -99,11 +99,13 @@ public class InquiryService {
                     yield AdminPerformanceDetailResponse.of(
                             performance,
                             TicketAccountResponse.of(performance.getId()),
-                            java.util.List.of());
+                            java.util.List.of(),
+                            ticketAccountService.findCurrentSeasonAmount(performance));
                 }
                 TicketAccountResponse ticketAccount = ticketAccountService.getTicketAccountByPerformanceId(inquiry.getInquiryRefId());
                 java.util.List<TicketDateDto> ticketDates = ticketAccountService.getTicketDatesByPerformanceId(inquiry.getInquiryRefId());
-                yield AdminPerformanceDetailResponse.of(performance, ticketAccount, ticketDates);
+                yield AdminPerformanceDetailResponse.of(performance, ticketAccount, ticketDates,
+                        ticketAccountService.findCurrentSeasonAmount(performance));
             }
             case GENERAL -> null;
         };

@@ -1,10 +1,12 @@
 package com.yeogong.demo.genre;
 
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.block.repository.BlockRepositoryAdvance;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.favorite.Favorite;
 import com.yeogong.demo.favorite.PerformanceType;
 import com.yeogong.demo.favorite.repository.FavoriteRepositoryAdvance;
+import com.yeogong.demo.genre.GenreRepository;
 import com.yeogong.demo.member.domain.EmailWhiteList;
 import com.yeogong.demo.member.domain.LoginType;
 import com.yeogong.demo.member.domain.MemberStatus;
@@ -51,11 +53,15 @@ class CollectedGenrePolicyRepositoryTest {
     @Autowired private TestEntityManager em;
     @Autowired private AdvancePerformanceRepository repository;
     @Autowired private FavoriteRepositoryAdvance favoriteRepository;
+    @Autowired private GenreRepository genreRepository;
 
     private final Map<GenreType, GenreEntity> genres = new EnumMap<>(GenreType.class);
 
+    // Genre는 다른 테스트 클래스·GenreInitializer와 공유하는 고정 카탈로그라, 무조건 persist하면
+    // 같은 genre_type을 먼저 만든 쪽과 유니크 제약 충돌이 난다 — 있으면 재사용한다.
     private GenreEntity genre(GenreType type) {
-        return genres.computeIfAbsent(type, t -> em.persist(GenreEntity.of(t)));
+        return genres.computeIfAbsent(type,
+                t -> genreRepository.findByGenreType(t).orElseGet(() -> em.persist(GenreEntity.of(t))));
     }
 
     private Performance persist(String kopisId, String title, GenreType... types) {
@@ -175,11 +181,11 @@ class CollectedGenrePolicyRepositoryTest {
         Performance show = persist(null, "creator with dates", GenreType.PLAY);
         LocalDateTime base = LocalDateTime.now().plusDays(5).withNano(0);
         com.yeogong.demo.ticket.entity.TicketDate early = em.persist(com.yeogong.demo.ticket.entity.TicketDate.builder()
-                .performance(show).enableDate(base).amountLeft(10L).build());
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), show)).enableDate(base).amountLeft(10L).build());
         com.yeogong.demo.ticket.entity.TicketDate late = em.persist(com.yeogong.demo.ticket.entity.TicketDate.builder()
-                .performance(show).enableDate(base.plusDays(1)).amountLeft(20L).build());
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), show)).enableDate(base.plusDays(1)).amountLeft(20L).build());
         com.yeogong.demo.ticket.entity.TicketDate deleted = com.yeogong.demo.ticket.entity.TicketDate.builder()
-                .performance(show).enableDate(base.plusDays(2)).amountLeft(30L).build();
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), show)).enableDate(base.plusDays(2)).amountLeft(30L).build();
         deleted.softDelete();
         em.persist(deleted);
         em.flush();
@@ -288,8 +294,8 @@ class CollectedGenrePolicyRepositoryTest {
         Member stranger = member("fav-stranger@test.com");
         Performance show = persist(null, "fav detail", GenreType.PLAY);
         LocalDateTime base = LocalDateTime.now().plusDays(5).withNano(0);
-        em.persist(com.yeogong.demo.ticket.entity.TicketDate.builder().performance(show).enableDate(base).amountLeft(10L).build());
-        em.persist(com.yeogong.demo.ticket.entity.TicketDate.builder().performance(show).enableDate(base.plusDays(1)).amountLeft(20L).build());
+        em.persist(com.yeogong.demo.ticket.entity.TicketDate.builder().season(SeasonFixture.persistFirst(em.getEntityManager(), show)).enableDate(base).amountLeft(10L).build());
+        em.persist(com.yeogong.demo.ticket.entity.TicketDate.builder().season(SeasonFixture.persistFirst(em.getEntityManager(), show)).enableDate(base.plusDays(1)).amountLeft(20L).build());
         Performance noDates = persist(null, "fav no dates", GenreType.PLAY);
         favorite(me, show, false);
         favorite(me, noDates, false);

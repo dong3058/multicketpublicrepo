@@ -1,6 +1,7 @@
 package com.yeogong.demo.alarm.repository;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.alarm.AlarmHistory;
 import com.yeogong.demo.alarm.AlarmSourceType;
 import com.yeogong.demo.alarm.dto.AlarmHistoryCursorResponse;
@@ -350,13 +351,12 @@ class AlarmHistoryRepositoryTest {
                     .area("서울특별시")
                     .member(owner)
                     .build();
-            perf.updateTicketAmount(100L);
             return em.persist(perf);
         }
 
         private TicketDate persistTicketDate(Performance perf) {
             return em.persist(TicketDate.builder()
-                    .performance(perf)
+                    .season(SeasonFixture.persistFirst(em.getEntityManager(), perf))
                     .enableDate(LocalDateTime.now().plusDays(7))
                     .amountLeft(50L)
                     .build());

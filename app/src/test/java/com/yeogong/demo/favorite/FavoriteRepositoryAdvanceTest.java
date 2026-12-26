@@ -1,5 +1,6 @@
 package com.yeogong.demo.favorite;
 
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.favorite.Favorite;
 import com.yeogong.demo.favorite.PerformanceType;
@@ -8,6 +9,7 @@ import com.yeogong.demo.favorite.dto.FavoriteItemDto;
 import com.yeogong.demo.favorite.repository.FavoriteRepositoryAdvance;
 import com.yeogong.demo.genre.GenreAssociation;
 import com.yeogong.demo.genre.GenreEntity;
+import com.yeogong.demo.genre.GenreRepository;
 import com.yeogong.demo.genre.GenreType;
 import com.yeogong.demo.member.domain.EmailWhiteList;
 import com.yeogong.demo.member.domain.LoginType;
@@ -60,6 +62,9 @@ class FavoriteRepositoryAdvanceTest {
 
     @Autowired
     private FavoriteRepositoryAdvance favoriteRepositoryAdvance;
+
+    @Autowired
+    private GenreRepository genreRepository;
 
     private Member member;
     private Member creatorMember;
@@ -268,14 +273,16 @@ class FavoriteRepositoryAdvanceTest {
 
     private TicketDate persistTicketDate(Performance performance, LocalDateTime enableDate) {
         return em.persist(TicketDate.builder()
-                .performance(performance)
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), performance))
                 .enableDate(enableDate)
                 .amountLeft(50L)
                 .build());
     }
 
     private void persistGenre(Performance performance, GenreType genreType) {
-        GenreEntity genre = em.persist(GenreEntity.of(genreType));
+        // Genre는 다른 테스트 클래스·GenreInitializer와 공유하는 고정 카탈로그라, 무조건 persist하면
+        // 같은 genre_type을 먼저 만든 쪽과 유니크 제약 충돌이 난다 — 있으면 재사용한다.
+        GenreEntity genre = genreRepository.findByGenreType(genreType).orElseGet(() -> em.persist(GenreEntity.of(genreType)));
         em.persist(GenreAssociation.forPerformance(performance, genre));
     }
 

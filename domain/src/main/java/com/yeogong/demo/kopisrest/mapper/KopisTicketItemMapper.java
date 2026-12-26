@@ -25,7 +25,7 @@ import java.time.format.DateTimeFormatter;
  * 기준으로 주문의 구매 로그를 1매 단위로 펼쳐서 호출 — 예매/취소 둘 다 같은 메서드, 같은
  * {@code originalCount} 기준이라 두 이벤트의 {@code ticketInnb} 채번이 항상 일치한다).</p>
  *
- * <p>금액({@code amount})은 호출부가 정가(unitPrice) 비례로 배분해 넘긴다 — 운영정책([붙임 1] 3호)이
+ * <p>금액({@code amount})은 호출부가 배분해 넘긴다 — 운영정책([붙임 1] 3호)이
  * "취소결제금액은 예매금액과 동일해야 한다"고 명시하므로, 취소(2) 호출도 예매 때와 같은 배분 결과를
  * 그대로 받는다(실제 환불액이 정책상 비율로 달라도 상관없다).</p>
  *
@@ -46,11 +46,12 @@ public class KopisTicketItemMapper {
      * @param order       추출 대상 주문
      * @param purchaseLog 이 한 장의 티켓이 속한 구매 로그(권종/단가 스냅샷)
      * @param ticketInnb  이 한 장의 티켓 고유번호(호출부가 orderId+순번으로 채번)
-     * @param amount      이 한 장에 배분된 결제금액(정가 비례 배분, 반올림 오차는 마지막 장이 흡수)
+     * @param amount      이 한 장에 배분된 결제금액(할인 반영, 반올림 오차는 마지막 장이 흡수)
      * @param ntssOrCancl "1"(예매) 또는 "2"(취소)
+     * @param seatCount   공연 활성 시즌의 총 좌석 수(없으면 null) — 티켓마다 다시 조회하지 않도록 호출부가 주문당 한 번 읽어 넘긴다
      */
     public TicketListItem toTicketListItem(Order order, TicketPurChaseLog purchaseLog, String ticketInnb,
-                                            long amount, String ntssOrCancl) {
+                                            long amount, String ntssOrCancl, Long seatCount) {
         Performance performance = order.getPerformance();
         Member member = order.getMember();
         TicketDate ticketDate = order.getTicketDate();
@@ -83,7 +84,7 @@ public class KopisTicketItemMapper {
                 .setleMnSeNm(resolveSettleName(order))
                 .dscntAmout(discountPerTicket)
                 .dscntKndCode(discountPerTicket > 0 ? "03" : "00") // 전부 공연 자체 할인(자체할인), 없으면 00(미적용)
-                .dscntKndNm(discountPerTicket > 0 && order.getAppliedDiscountName() != null ? order.getAppliedDiscountName() : "미적용")
+                .dscntKndNm(discountPerTicket > 0 ? textOrDefault(purchaseLog.getAppliedDiscountName(), "미적용") : "미적용")
                 .sheetPrice(purchaseLog.getUnitPrice())
                 .seatNo("") // 좌석 지정 판매 없음(전석 자유/수량제)
                 .genreNm(resolveGenreNm(performance))
@@ -103,8 +104,7 @@ public class KopisTicketItemMapper {
                 .visitPrf("N") // 내한공연은 이 앱 공연에 해당 없음 — 항상 N
                 .openRun(performance != null && Boolean.TRUE.equals(performance.getIsOpenRun()) ? "Y" : "N")
                 .singleSale(performance != null && Boolean.TRUE.equals(performance.getSingleSale()) ? "Y" : "N")
-                .seatReservat(performance != null && performance.getTicketAmount() != null
-                        ? String.valueOf(performance.getTicketAmount()) : "0") // 판매좌석수(전체 티켓 수량)
+                .seatReservat(seatCount != null ? String.valueOf(seatCount) : "0") // 판매좌석수(전체 티켓 수량)
                 .startSaleDt(performance != null ? formatSaleDt(performance.getTicketOpenDate()) : UNSPECIFIED_SALE_DT)
                 .endSaleDt(performance != null ? formatSaleDt(performance.getEnd_date()) : UNSPECIFIED_SALE_DT) // 오픈런(종료일 없음)이면 자동으로 미지정 센티널
                 .seatPrice(purchaseLog.getTicketType() + "-" + purchaseLog.getUnitPrice())

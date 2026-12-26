@@ -3,6 +3,7 @@ package com.yeogong.demo.performance.repository;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.genre.GenreAssociation;
 import com.yeogong.demo.genre.GenreEntity;
+import com.yeogong.demo.genre.GenreRepository;
 import com.yeogong.demo.genre.GenreType;
 import com.yeogong.demo.performance.Performance;
 import com.yeogong.demo.performance.dto.Area;
@@ -47,6 +48,7 @@ class PerformanceRepositoryGenreFetchJoinTest {
     @Autowired private PerformanceRepository performanceRepository;
     @Autowired private TestEntityManager em;
     @Autowired private PlatformTransactionManager txManager;
+    @Autowired private GenreRepository genreRepository;
 
     private TransactionTemplate txTemplate;
 
@@ -69,8 +71,9 @@ class PerformanceRepositoryGenreFetchJoinTest {
             em.persist(performance);
 
             for (GenreType type : genreTypes) {
-                GenreEntity genre = GenreEntity.of(type);
-                em.persist(genre);
+                // Genre는 다른 테스트 클래스·GenreInitializer와 공유하는 고정 카탈로그라, 무조건 persist하면
+                // 같은 genre_type을 먼저 만든 쪽과 유니크 제약 충돌이 난다 — 있으면 재사용한다.
+                GenreEntity genre = genreRepository.findByGenreType(type).orElseGet(() -> em.persist(GenreEntity.of(type)));
                 em.persist(GenreAssociation.forPerformance(performance, genre));
             }
             em.flush();

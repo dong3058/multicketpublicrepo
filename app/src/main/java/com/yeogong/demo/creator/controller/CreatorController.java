@@ -318,7 +318,8 @@ public class CreatorController {
 
     @Operation(summary = "예매 내역 CSV 다운로드",
             description = "공연 ID와 티켓날짜 ID(회차) 하나에 해당하는 예매 내역 전체를 CSV 파일로 반출합니다. " +
-                    "오픈런 공연도 동일하게 회차 하나 단위로 반출합니다. 본인 공연에 한해 다운로드 가능합니다.")
+                    "오픈런 공연도 동일하게 회차 하나 단위로 반출합니다. 마지막 할인명 열은 적용된 할인별 수량이며 " +
+                    "(예: 국가유공자2 / 학생1) 할인이 없으면 공란입니다. 본인 공연에 한해 다운로드 가능합니다.")
     @ApiResponse(responseCode = "200", description = "CSV 파일 반환",
             content = @Content(mediaType = "text/csv"))
     @GetMapping("/reservations/export/{performanceId}/{ticketDateId}")
@@ -336,7 +337,8 @@ public class CreatorController {
             description = "공연 ID 하나에 해당하는 예매 내역을 CSV 파일로 반출합니다. fromDate/toDate를 " +
                     "생략하면 공연 전체 회차를 반출하며(기본값), 둘 중 하나 이상 지정하면 해당 회차 " +
                     "(enableDate 기준) 범위만 반출합니다 — 오픈런처럼 누적 회차가 많은 공연에서 범위를 " +
-                    "좁혀 받을 때 사용합니다. 본인 공연에 한해 다운로드 가능합니다.")
+                    "좁혀 받을 때 사용합니다. 마지막 할인명 열은 적용된 할인별 수량이며(예: 국가유공자2 / 학생1) " +
+                    "할인이 없으면 공란입니다. 본인 공연에 한해 다운로드 가능합니다.")
     @ApiResponse(responseCode = "200", description = "CSV 파일 반환",
             content = @Content(mediaType = "text/csv"))
     @GetMapping("/reservations/export/{performanceId}")

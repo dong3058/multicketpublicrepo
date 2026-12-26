@@ -3,6 +3,7 @@ package com.yeogong.demo.ticket.adapter;
 import com.yeogong.demo.ticket.entity.Discount;
 import com.yeogong.demo.ticket.port.DiscountPort;
 import com.yeogong.demo.ticket.repository.DiscountRepository;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -26,8 +27,13 @@ public class DiscountPersistenceAdapter implements DiscountPort {
     }
 
     @Override
+    public List<Discount> findAllById(Collection<Long> ids) {
+        return discountRepository.findAllById(ids);
+    }
+
+    @Override
     public List<Discount> findByPerformanceIdAndDeletedFalse(Long performanceId) {
-        return discountRepository.findByPerformanceIdAndDeletedFalse(performanceId);
+        return discountRepository.findBySeason_PerformanceIdAndDeletedFalse(performanceId);
     }
 
     @Override

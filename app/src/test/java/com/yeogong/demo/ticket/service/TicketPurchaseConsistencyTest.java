@@ -145,7 +145,7 @@ class TicketPurchaseConsistencyTest {
     }
 
     /** 기본 구매 요청: 지정 타입 qty장 */
-    private TicketPurchaseRequest buildRequest(TicketType type, long qty) {
+    private TicketPurchaseRequest buildRequest(String type, long qty) {
         TicketPurchaseItem item = new TicketPurchaseItem();
         ReflectionTestUtils.setField(item, "ticketType", type);
         ReflectionTestUtils.setField(item, "count", qty);
@@ -166,7 +166,6 @@ class TicketPurchaseConsistencyTest {
                 .isOpenRun(false)
                 .build();
         ReflectionTestUtils.setField(perf, "id", PERFORMANCE_ID);
-        ReflectionTestUtils.setField(perf, "ticketAmount", 100L);
         if (limitTime != null) {
             perf.updateLimitTime(limitTime);
         }

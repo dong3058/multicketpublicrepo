@@ -201,9 +201,12 @@ apple:
 # 교환 자체가 실패) 별도 aud 재검증 없이도 남의 앱용 토큰이 섞일 수 없다. 애플과 달리 android/ios
 # 네이티브 client_id는 이 흐름의 aud로 등장하지도 않는다 — 교환에 쓴 web client_id만 aud가 된다.)
 
-# 카카오 unlink(회원 탈퇴, task.md 2·3번) 전용 — REST API 키(로그인용)와 별개로 Admin Key가 필요하다.
 kakao:
+  # 카카오 unlink(회원 탈퇴, task.md 2·3번) 전용 — REST API 키(로그인용)와 별개로 Admin Key가 필요하다.
   admin-key: ${KAKAO_ADMIN_KEY:}
+  # 앱 SDK 로그인 토큰이 우리 앱용인지 비교하는 값(KakaoAppTokenVerifier) — 카카오 개발자 콘솔의 앱 ID(숫자)이며
+  # REST API 키와는 다르다. 비어 있으면 카카오 앱 로그인을 전부 거부한다.
+  app-id: ${KAKAO_APP_ID:}
 
 portOne:
   webHookKey: ${PORT_ONE_WEBHOOK}
@@ -329,6 +332,15 @@ server:
 
 firebase:
   config-path: ${FIREBASE_TOKEN_PATH}
+
+# 예매 완료·취소 메일 템플릿(TicketMailTemplateSupport)이 읽는 이미지 경로 — spring.cdnurl(${CDN_URL})과
+# https 스킴은 TicketMailTemplateSupport가 S3Service.toCdnUrl과 같은 방식으로 코드에서 붙인다.
+# 이 경로에 이미지가 없으면 404가 되고, 템플릿은 경로가 비어 있을 때만 이미지를 숨기므로 깨진 이미지로 보인다.
+mail:
+  ticket:
+    logo-path: ${MAIL_TICKET_LOGO_PATH:mail/logo.png}
+    android-qr-path: ${MAIL_TICKET_ANDROID_QR_PATH:mail/android-qr.png}
+    ios-qr-path: ${MAIL_TICKET_IOS_QR_PATH:mail/ios-qr.png}
 
 
 management:

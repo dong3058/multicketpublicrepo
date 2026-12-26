@@ -4,6 +4,7 @@ import com.yeogong.demo.member.domain.entity.Member;
 import com.yeogong.demo.payment.policy.RefundPolicy;
 import com.yeogong.demo.performance.Performance;
 import com.yeogong.demo.ticket.DiscountType;
+import com.yeogong.demo.ticket.entity.Discount;
 import com.yeogong.demo.ticket.entity.TicketDate;
 import com.yeogong.demo.ticket.exception.TicketException;
 import com.yeogong.demo.util.crypto.PhoneNumberConverter;
@@ -16,6 +17,7 @@ import lombok.NoArgsConstructor;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Collection;
 
 @Entity
 @Table(name = "orders")
@@ -75,16 +77,6 @@ public class Order extends BaseTime {
 
     @Column(name = "applied_discount_value")
     private String appliedDiscountValue;
-
-    /**
-     * 주문 생성 시점에 적용된 할인의 이름 스냅샷 —
-     * {@link com.yeogong.demo.ticket.entity.Discount}는 창작자가 언제든 이름을 바꾸거나
-     * 삭제할 수 있는 살아있는 데이터라, 조회 시점에 discount id로 다시 join해 이름을 가져오면 주문
-     * 당시와 다른 이름이 보일 수 있다 — 그래서 discount id 자체는 저장하지 않고(스냅샷 원칙,
-     * {@link #appliedDiscountType}/{@link #appliedDiscountValue}와 동일) 이름만 문자열로 복제해 둔다.
-     */
-    @Column(name = "applied_discount_name")
-    private String appliedDiscountName;
 
     /**
      * 주문 생성 시점에 실제로 계산된 할인 금액(정가 - 할인적용 후 금액)을 그대로 저장한 값 — 이 시점에
@@ -288,10 +280,20 @@ public class Order extends BaseTime {
         };
     }
 
-    public void applyDiscountSnapshot(DiscountType discountType, String discountValue, String discountName) {
+    public void applyDiscountSnapshot(DiscountType discountType, String discountValue) {
         this.appliedDiscountType = discountType;
         this.appliedDiscountValue = discountValue;
-        this.appliedDiscountName = discountName;
+    }
+
+    /**
+     * 주문에 쓰인 할인(중복 없이)이 하나뿐일 때만 종류·값을 주문에 남긴다 — 여러 종류면 하나로 나타낼 수 없어 비워 둔다.
+     * 할인명과 티켓별 할인은 {@link com.yeogong.demo.ticket.entity.TicketPurChaseLog}가 행별로 갖는다.
+     */
+    public void applyDiscountSnapshots(Collection<Discount> discounts) {
+        if (discounts.size() == 1) {
+            Discount discount = discounts.iterator().next();
+            applyDiscountSnapshot(discount.getDiscountType(), discount.getDiscountValue());
+        }
     }
 
     public void recordPaidAmount(Long amount) {

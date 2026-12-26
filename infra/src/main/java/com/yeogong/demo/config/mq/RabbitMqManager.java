@@ -560,7 +560,10 @@ public class RabbitMqManager implements OutboxEventRetrier {
             case TICKET_MAIL -> messages.forEach(m -> {
                 TicketMailEvent event = readOutboxPayload(m, TicketMailEvent.class);
                 mailService.sendTicketMail(event.mailType(), event.email(), new TicketMailData(
-                        event.nickName(), event.performanceTitle(), event.showDateTime(), event.amount()));
+                        event.nickName(), event.performanceTitle(), event.showDateTime(), event.amount(),
+                        event.reservationNumber(), event.buyerName(), event.venueName(), event.ticketCount(),
+                        event.discountName(), event.paymentMethod(), event.occurredAt(),
+                        event.originalAmount(), event.discountAmount(), event.paidAmount()));
             });
         }
     }

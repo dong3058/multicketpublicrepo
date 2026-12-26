@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
  * 시즌은 예매 가능 일자(ticketOpenDate)가 지나면 더 이상 수정할 수 없다 — 이미 관객에게 공개된 가격·회차가
  * 바뀌지 않게 하기 위해서다. 바꾸고 싶으면(오픈런만) 새 시즌을 만든다.
  *
- * <p>목록·검색 쿼리가 조인 없이 동작하도록 {@link Performance}에 시작일·종료일·최저가·좌석 수를 비정규화해
+ * <p>목록·검색 쿼리가 조인 없이 동작하도록 {@link Performance}에 시작일·종료일·최저가를 비정규화해
  * 두고, 시즌을 만들거나 고칠 때 함께 갱신한다(PerformanceSeasonService).</p>
  */
 @Entity

@@ -6,6 +6,7 @@ import com.yeogong.demo.performance.repository.PerformanceSeasonRepository;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +16,11 @@ import org.springframework.stereotype.Component;
 public class PerformanceSeasonPersistenceAdapter implements PerformanceSeasonPort {
 
     private final PerformanceSeasonRepository performanceSeasonRepository;
+
+    @Override
+    public Optional<PerformanceSeason> findById(Long id) {
+        return performanceSeasonRepository.findById(id);
+    }
 
     @Override
     public List<PerformanceSeason> findByPerformanceIdAndDeletedFalseOrderBySeasonNoAsc(Long performanceId) {

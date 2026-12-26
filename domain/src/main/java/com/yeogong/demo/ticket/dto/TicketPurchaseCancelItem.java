@@ -1,6 +1,5 @@
 package com.yeogong.demo.ticket.dto;
 
-import com.yeogong.demo.ticket.TicketType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
@@ -13,7 +12,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class TicketPurchaseCancelItem {
     @NotNull
-    private TicketType ticketType;
+    private String ticketType;
     @NotNull
     private Long count;
 }

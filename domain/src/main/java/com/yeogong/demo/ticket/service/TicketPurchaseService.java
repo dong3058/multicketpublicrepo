@@ -11,10 +11,9 @@ import com.yeogong.demo.payment.port.PendingOrderQueue;
 import com.yeogong.demo.payment.port.PaymentGatewayAvailability;
 import com.yeogong.demo.performance.Performance;
 import com.yeogong.demo.ticket.port.TicketOrderCache;
-import com.yeogong.demo.ticket.TicketType;
 import com.yeogong.demo.payment.entity.ReservationChannel;
-import com.yeogong.demo.ticket.dto.TicketPurchaseItem;
-import com.yeogong.demo.ticket.dto.TicketPurchaseRequest;
+import com.yeogong.demo.ticket.dto.TicketPurchaseLine;
+import com.yeogong.demo.ticket.dto.TicketPurchaseForm;
 import com.yeogong.demo.ticket.dto.TicketPurchaseResponse;
 import com.yeogong.demo.ticket.entity.TicketDate;
 import com.yeogong.demo.ticket.entity.TicketInfo;
@@ -26,7 +25,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -61,11 +60,11 @@ public class TicketPurchaseService {
      * {@code createOrderAndDeduct} 트랜잭션 커밋보다 먼저 풀려, 다음 요청이 커밋 전 주문을 못 보고 누적 매수를
      * 적게 센다.
      */
-    public TicketPurchaseResponse purchase(TicketPurchaseRequest request, ReservationChannel reservationChannel) {
+    public TicketPurchaseResponse purchase(TicketPurchaseForm request, ReservationChannel reservationChannel) {
         portOneAvailabilityGuard.assertAvailable();
 
         Long ticketDateId = request.getTicketDateId();
-        List<TicketPurchaseItem> items = request.getTicketItems();
+        List<TicketPurchaseLine> items = request.toPurchaseLines();
         validatePurchaseItems(items);
 
         // 회차와 공연을 한 번에 읽는다. 요청의 공연 id는 회차의 공연과 같아야 하므로 공연을 따로 조회하지 않는다.
@@ -84,7 +83,7 @@ public class TicketPurchaseService {
         validateAgeLimit(performance);
         validateReservationDeadline(performance, ticketDate);
         validateMaxPerPerson(performance, items);
-        Map<TicketType, Long> unitPrices = validateTicketTypes(ticketDate, items);
+        Map<String, Long> unitPrices = validateTicketTypes(ticketDate, items);
 
         Member member = memberService.securityMemberRead();
 
@@ -113,7 +112,7 @@ public class TicketPurchaseService {
         // 상품명 = 공연명 + 총 매수. 구매자 정보는 order의 예매자(실제 관람자, buyerName 등)가 아니라
         // 결제를 진행한 로그인 회원(member, 토큰 주인) 본인의 데이터를 그대로 노출한다 — 예매자는
         // 대리 예매 시 결제자와 다를 수 있어(TicketPurchaseRequest 참고) 구매자 정보로는 부적합하다.
-        long totalCount = items.stream().mapToLong(TicketPurchaseItem::getCount).sum();
+        long totalCount = items.stream().mapToLong(TicketPurchaseLine::count).sum();
         String productName = performance.getTitle() + " " + totalCount + "매";
 
         return new TicketPurchaseResponse(order.getTicketOrderStatus(), order.getPaymentKey(),
@@ -160,13 +159,13 @@ public class TicketPurchaseService {
         }
     }
 
-    private void validatePurchaseItems(List<TicketPurchaseItem> items) {
-        if (items == null || items.isEmpty()) {
+    private void validatePurchaseItems(List<TicketPurchaseLine> items) {
+        if (items.isEmpty()) {
             throw new TicketException("구매 항목이 비어 있습니다.");
         }
-        for (TicketPurchaseItem item : items) {
-            if (item.getCount() == null || item.getCount() <= 0) {
-                throw new TicketException("구매 수량은 1 이상이어야 합니다: " + item.getTicketType());
+        for (TicketPurchaseLine item : items) {
+            if (item.count() == null || item.count() <= 0) {
+                throw new TicketException("구매 수량은 1 이상이어야 합니다: " + item.ticketType());
             }
         }
     }
@@ -221,12 +220,12 @@ public class TicketPurchaseService {
      * 요청 1건 자체가 한도를 넘는지만 본다(DB 조회 없이 일찍 거절). 이미 예매한 매수까지 더한 회차 누적 검사는
      * 회원 락 안의 {@code TicketOrderTransactionService.validateCumulativeLimit}이 한다.
      */
-    private void validateMaxPerPerson(Performance performance, List<TicketPurchaseItem> items) {
+    private void validateMaxPerPerson(Performance performance, List<TicketPurchaseLine> items) {
         Integer maxPerPerson = performance.getMaxReservationPerPerson();
         if (maxPerPerson == null) {
             return;
         }
-        long totalRequested = items.stream().mapToLong(TicketPurchaseItem::getCount).sum();
+        long totalRequested = items.stream().mapToLong(TicketPurchaseLine::count).sum();
         if (totalRequested > maxPerPerson) {
             throw new TicketException(
                     "인당 최대 예매 수량을 초과하였습니다. (최대 " + maxPerPerson + "매, 요청 " + totalRequested + "매)");
@@ -238,19 +237,19 @@ public class TicketPurchaseService {
      * 않으려고 여기서 한 번 읽은 값을 넘긴다. 같은 타입이 여러 행이면(삭제된 행이 남은 경우) 삭제되지 않은 행의
      * 단가를 쓴다.
      */
-    private Map<TicketType, Long> validateTicketTypes(TicketDate ticketDate, List<TicketPurchaseItem> items) {
+    private Map<String, Long> validateTicketTypes(TicketDate ticketDate, List<TicketPurchaseLine> items) {
         if (ticketDate.getSeason() == null) {
             throw new TicketException("해당 공연의 티켓 정보가 존재하지 않습니다.");
         }
-        Map<TicketType, TicketInfo> byType = ticketInfoPort.findBySeasonIdAndDeletedFalse(ticketDate.getSeason().getId()).stream()
+        Map<String, TicketInfo> byType = ticketInfoPort.findBySeasonIdAndDeletedFalse(ticketDate.getSeason().getId()).stream()
                 .collect(Collectors.toMap(TicketInfo::getTicketType, Function.identity(),
                         (a, b) -> a.isDeleted() ? b : a));
-        for (TicketPurchaseItem item : items) {
-            if (!byType.containsKey(item.getTicketType())) {
-                throw new TicketException("해당 티켓 타입이 존재하지 않습니다: " + item.getTicketType());
+        for (TicketPurchaseLine item : items) {
+            if (!byType.containsKey(item.ticketType())) {
+                throw new TicketException("해당 티켓 타입이 존재하지 않습니다: " + item.ticketType());
             }
         }
-        Map<TicketType, Long> unitPrices = new EnumMap<>(TicketType.class);
+        Map<String, Long> unitPrices = new HashMap<>();
         byType.forEach((type, info) -> unitPrices.put(type, info.getPrice()));
         return unitPrices;
     }

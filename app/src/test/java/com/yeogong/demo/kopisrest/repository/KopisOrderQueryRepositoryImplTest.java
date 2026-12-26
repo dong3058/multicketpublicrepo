@@ -1,5 +1,6 @@
 package com.yeogong.demo.kopisrest.repository;
 
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.kopisrest.dto.IdRange;
 import com.yeogong.demo.kopisrest.dto.OrderAggregateRow;
@@ -63,7 +64,7 @@ class KopisOrderQueryRepositoryImplTest {
         creatorMember = persistMember("creator@test.com");
         performance = persistPerformance();
         ticketDate = em.persist(TicketDate.builder()
-                .performance(performance)
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), performance))
                 .enableDate(LocalDateTime.of(2026, 4, 1, 19, 0))
                 .amountLeft(50L)
                 .build());
@@ -316,7 +317,6 @@ class KopisOrderQueryRepositoryImplTest {
                 .area("서울특별시")
                 .member(creatorMember)
                 .build();
-        perf.updateTicketAmount(100L);
         perf.updateKopisSendInfo(kopisSendEnabled, null, null, null);
         return em.persist(perf);
     }
@@ -337,7 +337,7 @@ class KopisOrderQueryRepositoryImplTest {
 
     private TicketDate persistTicketDate(Performance perf) {
         return em.persist(TicketDate.builder()
-                .performance(perf)
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), perf))
                 .enableDate(LocalDateTime.of(2026, 4, 1, 19, 0))
                 .amountLeft(50L)
                 .build());

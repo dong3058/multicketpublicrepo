@@ -253,3 +253,11 @@ databaseChangeLog:
       file: db/changelog/changes/125-add-s3-file-verification.sql
   - include:
       file: db/changelog/changes/126-add-creator-stats-covering-indexes.sql
+  - include:
+      file: db/changelog/changes/127-ticket-purchase-log-discount-snapshot.sql
+  - include:
+      file: db/changelog/changes/128-drop-orders-applied-discount-name.sql
+  - include:
+      file: db/changelog/changes/129-drop-performance-ticket-amount.sql
+  - include:
+      file: db/changelog/changes/130-drop-ticket-tables-performance-id.sql

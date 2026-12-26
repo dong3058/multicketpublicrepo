@@ -68,9 +68,10 @@ public class CustomOAuth2User implements OidcUser {
         return idToken;
     }
 
-    //이거 안쓰긴하는대 뭔가값이 들어있긴 해야되나보다.
+    // OAuth2AuthorizedClientService가 (제공자, 이 값)을 키로 provider 토큰을 저장한다 — 회원마다 달라야
+    // 동시에 로그인한 다른 회원의 refresh_token을 덮어쓰지 않는다.
     @Override
     public String getName() {
-        return "dont use";
+        return String.valueOf(id);
     }
 }

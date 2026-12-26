@@ -2,6 +2,8 @@ package com.yeogong.demo.kopisrest.batch;
 
 import org.springframework.test.context.jdbc.SqlConfig;
 import org.springframework.test.context.jdbc.Sql;
+import com.yeogong.demo.performance.repository.PerformanceSeasonRepository;
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.kopisrest.client.KopisrestApiException;
 import com.yeogong.demo.kopisrest.client.KopisrestClient;
 import com.yeogong.demo.kopisrest.entity.KopisOutboundGubun;
@@ -16,6 +18,7 @@ import com.yeogong.demo.ticket.port.TicketPurchaseLogPort;
 import com.yeogong.demo.kopisrest.repository.KopisOutboundItemRepository;
 import com.yeogong.demo.kopisrest.repository.KopisTransmissionLogRepository;
 import com.yeogong.demo.kopisrest.service.KopisTicketExtractionService;
+import com.yeogong.demo.ticket.service.TicketAccountService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yeogong.demo.member.domain.LoginType;
 import com.yeogong.demo.member.domain.MemberType;
@@ -102,6 +105,7 @@ class KopisDailyJobRestartIntegrationTest {
     @Autowired private MemberRepository memberRepository;
     @Autowired private PerformanceRepository performanceRepository;
     @Autowired private TicketDateRepository ticketDateRepository;
+    @Autowired private PerformanceSeasonRepository seasonRepository;
     @Autowired private OrderRepository orderRepository;
     @Autowired private TicketPurChaseLogRepository ticketPurChaseLogRepository;
     @Autowired private KopisOutboundItemRepository kopisOutboundItemRepository;
@@ -350,14 +354,13 @@ class KopisDailyJobRestartIntegrationTest {
                 .area(Area.SEOUL.getKoreanName())
                 .isOpenRun(false)
                 .build();
-        performance.updateTicketAmount(10L);
         performance.updateKopisSendInfo(true, null, null, null); // 전송 on인 공연만 배치 대상
         return performanceRepository.save(performance);
     }
 
     private TicketDate createTicketDate(Performance performance) {
         return ticketDateRepository.save(TicketDate.builder()
-                .performance(performance)
+                .season(seasonRepository.save(SeasonFixture.first(performance)))
                 .enableDate(LocalDateTime.now().plusDays(10))
                 .amountLeft(100L)
                 .build());
@@ -411,11 +414,12 @@ class KopisDailyJobRestartIntegrationTest {
                 OrderPort orderPort,
                 TicketPurchaseLogPort ticketPurchaseLogPort,
                 KopisPort kopisPort,
+                TicketAccountService ticketAccountService,
                 KopisTicketItemMapper kopisTicketItemMapper,
                 ObjectMapper objectMapper,
                 FailureSwitch failureSwitch) {
             KopisTicketExtractionService real = new KopisTicketExtractionService(
-                    orderPort, ticketPurchaseLogPort, kopisPort,
+                    orderPort, ticketPurchaseLogPort, kopisPort, ticketAccountService,
                     kopisTicketItemMapper, objectMapper) {
                 @Override
                 public void stage(Long orderId, java.time.LocalDate targetDate) {

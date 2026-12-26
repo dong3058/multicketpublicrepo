@@ -25,11 +25,11 @@ public interface KopisOutboundItemRepository extends JpaRepository<KopisOutbound
      */
     @Query("""
         SELECT CASE WHEN COUNT(k) > 0 THEN TRUE ELSE FALSE END
-        FROM KopisOutboundItem k, TicketDate td
+        FROM KopisOutboundItem k, TicketDate td JOIN td.season s
         WHERE td.id = k.sortKey
           AND k.gubun = :gubun
           AND k.targetDate = :targetDate
-          AND td.performance.id BETWEEN :minPerformanceId AND :maxPerformanceId
+          AND s.performance.id BETWEEN :minPerformanceId AND :maxPerformanceId
         """)
     boolean existsStagedSummary(@Param("gubun") KopisOutboundGubun gubun,
                                 @Param("targetDate") LocalDate targetDate,

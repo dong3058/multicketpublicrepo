@@ -25,6 +25,7 @@ CustomOAuth2LoginSuccessHandler.onAuthenticationSuccess(authentication)
 captureProviderRefreshToken(authentication, memberId)
   ├─ OAuth2AuthorizedClientService.loadAuthorizedClient(registrationId, principalName)
   │    (Spring Boot 기본값 — principal name 기준 in-memory. STATELESS 세션 정책과 무관한 별도 저장소)
+  │    principalName = CustomOAuth2User.getName() = 회원 id(회원마다 분리된 키)
   ├─ authorizedClient == null 이거나 refreshToken 없음(재동의 없는 재로그인 등) → 아무 것도 안 함
   └─ refreshToken 있음 → MemberAdvanceRepository.updateProviderRefreshToken(memberId, value)
 
@@ -33,7 +34,8 @@ SocialAuthService.login(request)
         │
         ▼
 resolveProviderTokens(provider, providerToken, clientRefreshToken)
-  ├─ KAKAO·NAVER → 교환 없음, clientRefreshToken 그대로 통과
+  ├─ KAKAO → KakaoAppTokenVerifier.verify(providerToken) 통과 후 clientRefreshToken 그대로 통과
+  ├─ NAVER → NaverTokenRefreshClient.refresh(clientRefreshToken)(필수) → 갱신 응답의 refresh_token으로 교체
   ├─ GOOGLE → GoogleTokenExchangeClient.exchange(serverAuthCode) → exchanged.refreshToken()
   └─ APPLE  → AppleTokenExchangeClient.exchange(authorizationCode) → exchanged.refreshToken()
         │
@@ -52,7 +54,7 @@ Member.updateProviderRefreshToken(refreshTokenToStore)   ← null/blank면 무�
 
 **관련 컴포넌트**
 - `CustomOAuth2LoginSuccessHandler.captureProviderRefreshToken` — 브라우저 리다이렉트 캡처
-- `SocialAuthService.resolveProviderTokens` — 앱 SDK 교환/통과 분기, `GoogleTokenExchangeClient`/`AppleTokenExchangeClient` 위임
+- `SocialAuthService.resolveProviderTokens` — 앱 SDK 교환/통과 분기, `GoogleTokenExchangeClient`/`AppleTokenExchangeClient`/`KakaoAppTokenVerifier`/`NaverTokenRefreshClient` 위임
 - `SecurityConfig.providerAwareAuthorizationRequestResolver` — google에만 `access_type=offline` 주입
 
 ## 2. 탈퇴 시 unlink
@@ -127,6 +129,8 @@ inbox_event FAILED → 관리자 InboxEventService 재실행 시 processMemberEv
 | `infra/.../security/service/AppleTokenExchangeClient.java` | authorizationCode → token 교환(§1-B) |
 | `infra/.../security/service/AppleIdentityTokenVerifier.java` | id_token 검증(allowed-audiences) |
 | `infra/.../security/service/AppleClientSecretGenerator.java` | Services ID/Bundle ID 공용 JWT 생성기 |
+| `infra/.../security/service/KakaoAppTokenVerifier.java` | 카카오 access_token 발급 앱(`app_id`) 검증(§1-B) |
+| `infra/.../security/service/NaverTokenRefreshClient.java` | 네이버 refresh_token 갱신으로 access_token 재확인(§1-B) |
 | `infra/.../member/service/SocialAuthService.java` | 앱 SDK 로그인 진입점(§1-B) |
 | `domain/.../member/service/SocialLoginMemberService.java` | 회원 식별/생성 + refresh_token 저장 트랜잭션 |
 | `infra/.../member/service/MemberOAuthUnlinkService.java` | 탈퇴 시 provider별 unlink(§2) |
@@ -134,4 +138,6 @@ inbox_event FAILED → 관리자 InboxEventService 재실행 시 processMemberEv
 | `infra/.../config/mq/RabbitMqManager.java` | `processMemberEvent`(DELETE) — unlink 호출 지점(§2) |
 | `app/src/test/java/.../member/domain/entity/MemberTest.java` | `updateProviderRefreshToken` null/blank/정상값 케이스 |
 | `app/src/test/java/.../member/service/MemberOAuthUnlinkServiceTest.java` | `classify` 4xx/5xx/네트워크 예외 분류 검증 |
-| `app/src/test/java/.../member/service/SocialLoginMemberServiceTest.java` | 앱 SDK 교환 분기(KAKAO/NAVER 통과) 검증 |
+| `app/src/test/java/.../member/service/SocialLoginMemberServiceTest.java` | 앱 SDK 교환 분기(KAKAO 검증/NAVER 갱신) 검증 |
+| `app/src/test/java/.../security/service/KakaoAppTokenVerifierTest.java` | `app_id` 일치/불일치/미설정 분기 검증 |
+| `app/src/test/java/.../security/service/NaverTokenRefreshClientTest.java` | refresh 응답 해석(`access_token` 없음/`refresh_token` 갱신 없음) 검증 |

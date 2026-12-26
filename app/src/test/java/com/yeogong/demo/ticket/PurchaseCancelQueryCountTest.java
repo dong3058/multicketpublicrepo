@@ -155,14 +155,13 @@ class PurchaseCancelQueryCountTest {
             Performance p = Performance.builder().title("예매 SQL 측정").venue_name("극장").area("서울특별시")
                     .start_date(now).end_date(enable).isOpenRun(false).price(0L).limitTime(0)
                     .ticketOpenDate(now.minusDays(1)).build();
-            p.updateTicketAmount(100L);
             em.persist(p);
             PerformanceSeason season = PerformanceSeason.builder().performance(p).seasonNo(1)
                     .startDate(now).endDate(enable).ticketOpenDate(now.minusDays(1)).amount(100L).build();
             em.persist(season);
             p.updateCurrentSeasonId(season.getId());
-            em.persist(TicketInfo.builder().performance(p).season(season).ticketType(TicketType.NORMAL).price(0L).build());
-            TicketDate date = TicketDate.builder().performance(p).season(season).enableDate(enable).amountLeft(100L).build();
+            em.persist(TicketInfo.builder().season(season).ticketType(TicketType.NORMAL).price(0L).build());
+            TicketDate date = TicketDate.builder().season(season).enableDate(enable).amountLeft(100L).build();
             em.persist(date);
             return new Long[]{member.getId(), p.getId(), date.getId()};
         });
@@ -179,8 +178,8 @@ class PurchaseCancelQueryCountTest {
         jdbcTemplate.execute("DELETE FROM order_member_snapshot WHERE order_id IN (" + orders + ")");
         jdbcTemplate.execute("DELETE FROM outbox_event WHERE payload LIKE '%pcqc-%'");
         jdbcTemplate.update("DELETE FROM orders WHERE member_id = ?", memberId);
-        jdbcTemplate.update("DELETE FROM ticket_date WHERE performance_id = ?", performanceId);
-        jdbcTemplate.update("DELETE FROM ticket_info WHERE performance_id = ?", performanceId);
+        jdbcTemplate.update("DELETE FROM ticket_date WHERE season_id IN (SELECT id FROM performance_season WHERE performance_id = ?)", performanceId);
+        jdbcTemplate.update("DELETE FROM ticket_info WHERE season_id IN (SELECT id FROM performance_season WHERE performance_id = ?)", performanceId);
         jdbcTemplate.update("UPDATE performance SET current_season_id = NULL WHERE id = ?", performanceId);
         jdbcTemplate.update("DELETE FROM performance_season WHERE performance_id = ?", performanceId);
         jdbcTemplate.update("DELETE FROM performance WHERE id = ?", performanceId);

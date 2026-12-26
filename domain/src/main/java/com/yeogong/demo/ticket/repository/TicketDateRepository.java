@@ -13,28 +13,32 @@ import java.util.Optional;
 
 public interface TicketDateRepository extends JpaRepository<TicketDate, Long> {
 
-    List<TicketDate> findByPerformanceId(Long performanceId);
-    List<TicketDate> findByPerformanceIdAndDeletedFalseOrderByEnableDateDesc(Long performanceId);
+    List<TicketDate> findBySeason_PerformanceId(Long performanceId);
+    List<TicketDate> findBySeason_PerformanceIdAndDeletedFalseOrderByEnableDateDesc(Long performanceId);
     List<TicketDate> findBySeasonIdAndDeletedFalseOrderByEnableDateDesc(Long seasonId);
-    void deleteByPerformanceId(Long performanceId);
-    Optional<TicketDate> findByPerformanceIdAndEnableDate(Long performanceId, LocalDateTime enableDate);
-    Optional<TicketDate> findByIdAndPerformanceId(Long id, Long performanceId);
+    void deleteBySeason_PerformanceId(Long performanceId);
+    Optional<TicketDate> findBySeason_PerformanceIdAndEnableDate(Long performanceId, LocalDateTime enableDate);
+    Optional<TicketDate> findByIdAndSeason_PerformanceId(Long id, Long performanceId);
 
+    // 벌크 UPDATE는 조인을 쓸 수 없어 공연의 시즌을 서브쿼리로 고른다. 공연 삭제는 시즌을 먼저 삭제 표시하므로
+    // 시즌의 deleted로 거르면 안 된다 — 거르면 한 건도 바뀌지 않는다.
     @Modifying
-    @Query("UPDATE TicketDate td SET td.deleted = true WHERE td.performance.id = :performanceId AND td.deleted = false")
+    @Query("UPDATE TicketDate td SET td.deleted = true " +
+           "WHERE td.season.id IN (SELECT s.id FROM PerformanceSeason s WHERE s.performance.id = :performanceId) " +
+           "AND td.deleted = false")
     void softDeleteAllByPerformanceId(@Param("performanceId") Long performanceId);
 
-    @Query("SELECT MAX(td.enableDate) FROM TicketDate td WHERE td.performance.id = :id AND td.deleted = false AND td.enableDate >= :from")
+    @Query("SELECT MAX(td.enableDate) FROM TicketDate td WHERE td.season.performance.id = :id AND td.deleted = false AND td.enableDate >= :from")
     Optional<LocalDateTime> findMaxUpcomingEnableDate(@Param("id") Long id,
                                                       @Param("from") LocalDateTime from);
 
     /**
-     * 예매 검증용 — 회차와 그 공연을 한 번의 조회로 읽는다(회차·공연을 따로 읽던 DB 왕복 1번을 줄임).
+     * 예매 검증용 — 회차와 그 시즌·공연을 한 번의 조회로 읽는다(회차·공연을 따로 읽던 DB 왕복 1번을 줄임).
      * Performance.crewInfos가 즉시 로딩(EAGER)이라 함께 페치 조인한다 — 빠뜨리면 공연을 읽은 직후 출연진 SELECT가
      * 한 번 더 나간다. 티켓 단가까지 같은 쿼리에 붙이면 행이 출연진 수 × 단가 수로 불어나 출연진 목록(bag)에 중복이
      * 생기므로 단가는 따로 읽는다.
      */
-    @Query("SELECT td FROM TicketDate td JOIN FETCH td.performance p LEFT JOIN FETCH td.season LEFT JOIN FETCH p.crewInfos WHERE td.id = :id")
+    @Query("SELECT td FROM TicketDate td JOIN FETCH td.season s JOIN FETCH s.performance p LEFT JOIN FETCH p.crewInfos WHERE td.id = :id")
     Optional<TicketDate> findWithPerformanceById(@Param("id") Long id);
 
     /**
@@ -73,8 +77,8 @@ public interface TicketDateRepository extends JpaRepository<TicketDate, Long> {
      */
     @Query("""
         SELECT MAX(td.enableDate) FROM TicketDate td
-        WHERE td.performance.member.id = :creatorId
-          AND td.performance.deleted = false
+        WHERE td.season.performance.member.id = :creatorId
+          AND td.season.performance.deleted = false
           AND td.deleted = false
           AND td.enableDate > :now
           AND td.amountLeft > 0

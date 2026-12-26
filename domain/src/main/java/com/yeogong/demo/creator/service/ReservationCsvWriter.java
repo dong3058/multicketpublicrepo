@@ -15,7 +15,7 @@ class ReservationCsvWriter {
 
     private static final String HEADER =
             "NO,결제상태,예매번호,이메일,전화번호,주문일,선택옵션,수량," +
-            "할인가,결제금액,환불금액,취소수수료,수수료율,수수료,최종정산금액";
+            "할인가,결제금액,환불금액,취소수수료,수수료율,수수료,최종정산금액,할인명";
 
     static byte[] write(List<CreatorReservationDto> reservations) {
         StringBuilder sb = new StringBuilder();
@@ -53,7 +53,8 @@ class ReservationCsvWriter {
                .append(String.valueOf(r.getCancelFee())).append(',')
                .append(feeRate(r)).append(',')
                .append(String.valueOf(r.getPlatformFee())).append(',')
-               .append(String.valueOf(r.getFinalSettlementAmount()))
+               .append(String.valueOf(r.getFinalSettlementAmount())).append(',')
+               .append(escape(r.getDiscountSummary()))
                .append("\r\n");
         }
         return no;

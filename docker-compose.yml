@@ -56,6 +56,7 @@ services:
       # application-dev.yaml 주석 참고).
       KAKAO_CLIENT_ID: ${KAKAO_CLIENT_ID}
       KAKAO_CLIENT_SECRET: ${KAKAO_CLIENT_SECRET}
+      KAKAO_APP_ID: ${KAKAO_APP_ID} # 앱 SDK 로그인 토큰의 app_id 비교용(숫자 앱 ID) — 비어 있으면 카카오 앱 로그인이 전부 거부된다
       KAKAO_ADMIN_KEY: ${KAKAO_ADMIN_KEY} # 회원 탈퇴 시 unlink 강제 처리용(MemberOAuthUnlinkService)
       # 애플 로그인(Sign in with Apple) — Apple Developer 콘솔에서 키 발급 후 채워야 하는 값들.
       # 값이 비어있으면 애플 브라우저 리다이렉트 로그인 시 AppleClientSecretGenerator가 예외를 던진다.

@@ -36,6 +36,10 @@ public class PerformanceRegisterRequest {
     @NotBlank
     private String venueName;
 
+    @Schema(description = "하위 호환을 위해 받지만 쓰지 않는다 — 시작일·종료일은 회차(enableDates)로 서버가 정한다",
+            example = "2025-06-01T14:00:00")
+    private LocalDateTime startDate;
+
     @Schema(description = "예매 가능 일자(오픈예정 판별 기준 — 조회 시각이 이 값 이전이면 오픈예정, 이 시각 전에는 예매 불가). " +
             "현재 시각 이후이면서 첫 회차(enableDates 최솟값)보다 반드시 이전이어야 합니다(같아도 위반, 400)",
             example = "2025-05-01T10:00:00")
@@ -90,6 +94,10 @@ public class PerformanceRegisterRequest {
             "완전히 같은 일시가 두 번 있으면 400(같은 날 다른 시각은 허용). " +
             "공연 시작일·종료일은 별도 입력 없이 이 목록의 가장 이른·늦은 날짜로 서버가 정한다")
     private List<LocalDateTime> enableDates;
+
+    @Valid
+    @Schema(description = "하위 호환을 위해 받지만 쓰지 않는다 — 회차는 enableDates로 보낸다")
+    private List<OpenRunScheduleRequest> schedules;
 
     @Valid
     @Schema(description = "티켓 유형별 가격 정보 목록. ticketType은 공연당 하나씩만 가능하며 중복이면 400.")

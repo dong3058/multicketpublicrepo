@@ -339,7 +339,7 @@ public class PerformanceUpdateService {
                                Long amount, List<TicketDateUpdateRequest> ticketDates,
                                List<TicketInfoUpdateRequest> ticketInfos, List<DiscountUpdateRequest> discounts,
                                LocalDateTime newTicketOpenDate, LocalDateTime now) {
-        seasonService.applySeasonDiff(performance, previousOf(seasons, target), target, amount,
+        seasonService.applySeasonDiff(previousOf(seasons, target), target, amount,
                 ticketDates, ticketInfos, discounts, now);
         if (newTicketOpenDate != null) {
             // 예매 가능 일자를 바꾸는 경우에만 현재 시각 이후인지 본다 — 그대로 둔 값은 등록·이전 수정 때 이미 검증됐다.

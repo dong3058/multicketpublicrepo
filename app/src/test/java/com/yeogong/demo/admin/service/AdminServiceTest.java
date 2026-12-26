@@ -135,6 +135,32 @@ class AdminServiceTest {
     }
 
     @Test
+    @DisplayName("getPerformanceDetail: 총 좌석 수(amount)는 활성 시즌 좌석 수로 채운다")
+    void getPerformanceDetail_amountFromCurrentSeason() {
+        Long id = 1L;
+        Performance performance = stubPerformance(null);
+        when(performancePort.findPerformanceById(id)).thenReturn(performance);
+        when(ticketAccountService.getTicketAccount(performance, null)).thenReturn(TicketAccountResponse.of(id));
+        when(ticketAccountService.getTicketDatesByPerformanceId(id, null, null)).thenReturn(List.of());
+        when(ticketAccountService.findCurrentSeasonAmount(performance)).thenReturn(120L);
+
+        assertThat(adminService.getPerformanceDetail(id).getAmount()).isEqualTo(120L);
+    }
+
+    @Test
+    @DisplayName("getPerformanceDetailV2: 총 좌석 수(amount)는 활성 시즌 좌석 수로 채운다")
+    void getPerformanceDetailV2_amountFromCurrentSeason() {
+        Long id = 1L;
+        Performance performance = stubPerformance(null);
+        when(performancePort.findPerformanceById(id)).thenReturn(performance);
+        when(ticketAccountService.getTicketAccountByPerformanceId(id)).thenReturn(TicketAccountResponse.of(id));
+        when(ticketAccountService.getTicketDatesByPerformanceId(id)).thenReturn(List.of());
+        when(ticketAccountService.findCurrentSeasonAmount(performance)).thenReturn(120L);
+
+        assertThat(adminService.getPerformanceDetailV2(id).getAmount()).isEqualTo(120L);
+    }
+
+    @Test
     @DisplayName("getMemberList: adminRepository에 요청을 위임하고 결과를 반환한다")
     void getMemberList_delegatesToRepository() {
         AdminMemberListRequest request = new AdminMemberListRequest();

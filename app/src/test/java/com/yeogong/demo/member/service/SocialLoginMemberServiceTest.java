@@ -115,6 +115,24 @@ class SocialLoginMemberServiceTest {
     }
 
     @Test
+    @DisplayName("이메일로 찾은 회원이 다른 소셜 제공자로 가입한 계정이면 거부하고 refresh_token도 덮어쓰지 않는다")
+    void resolveAndRecordLogin_existingOtherProviderMember_throwsNonMemberException() {
+        Member member = buildMember(EMAIL, LoginType.GOOGLE, MemberStatus.COMPLETE);
+        member.updateProviderRefreshToken("google-token");
+        when(memberPort.findByLoginTypeAndProviderId(LoginType.KAKAO, PROVIDER_ID))
+                .thenReturn(Optional.empty());
+        when(memberPort.findByEmail(EMAIL)).thenReturn(Optional.of(member));
+
+        assertThatThrownBy(() -> socialLoginMemberService.resolveAndRecordLogin(
+                profile(LoginType.KAKAO, PROVIDER_ID, EMAIL), "kakao-token"))
+                .isInstanceOf(NonMemberException.class)
+                .hasMessageContaining("다른 소셜 로그인");
+
+        assertThat(member.getProviderRefreshToken()).isEqualTo("google-token");
+        verify(memberPort, never()).saveMember(any());
+    }
+
+    @Test
     @DisplayName("찾은 회원이 탈퇴(DELETED, 하드 삭제 전) 상태면 복구하지 않고 거부한다")
     void resolveMember_deletedMember_throws() {
         Member member = buildMember(EMAIL, LoginType.KAKAO, MemberStatus.DELETED);

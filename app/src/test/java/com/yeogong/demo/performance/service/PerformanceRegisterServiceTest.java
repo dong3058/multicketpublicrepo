@@ -568,7 +568,7 @@ class PerformanceRegisterServiceTest {
         return request;
     }
 
-    private TicketInfoRequest buildTicketInfoRequest(TicketType type, Long price) {
+    private TicketInfoRequest buildTicketInfoRequest(String type, Long price) {
         TicketInfoRequest req = new TicketInfoRequest();
         ReflectionTestUtils.setField(req, "ticketType", type);
         ReflectionTestUtils.setField(req, "price", price);

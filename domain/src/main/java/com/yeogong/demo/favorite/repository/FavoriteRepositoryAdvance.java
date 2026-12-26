@@ -11,6 +11,7 @@ import com.yeogong.demo.genre.CollectedGenrePolicy;
 import com.yeogong.demo.genre.GenreType;
 import com.yeogong.demo.genre.QGenreAssociation;
 import com.yeogong.demo.performance.dto.Region;
+import com.yeogong.demo.performance.entity.QPerformanceSeason;
 import com.yeogong.demo.performance.overseas.domain.CountryTag;
 import com.yeogong.demo.ticket.entity.QTicketDate;
 import lombok.RequiredArgsConstructor;
@@ -87,15 +88,17 @@ public class FavoriteRepositoryAdvance {
         if (performanceIds.isEmpty()) {
             return Map.of();
         }
-        return queryFactory.select(ticketDate.performance.id, ticketDate.enableDate.min())
+        QPerformanceSeason season = QPerformanceSeason.performanceSeason;
+        return queryFactory.select(season.performance.id, ticketDate.enableDate.min())
                 .from(ticketDate)
-                .where(ticketDate.performance.id.in(performanceIds)
+                .join(ticketDate.season, season)
+                .where(season.performance.id.in(performanceIds)
                         .and(ticketDate.deleted.isFalse())
                         .and(ticketDate.enableDate.goe(LocalDateTime.now())))
-                .groupBy(ticketDate.performance.id)
+                .groupBy(season.performance.id)
                 .fetch().stream()
                 .collect(Collectors.toMap(
-                        t -> t.get(ticketDate.performance.id),
+                        t -> t.get(season.performance.id),
                         t -> t.get(ticketDate.enableDate.min())));
     }
 

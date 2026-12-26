@@ -1,5 +1,6 @@
 package com.yeogong.demo.kopisrest.repository;
 
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.kopisrest.entity.KopisOutboundGubun;
 import com.yeogong.demo.kopisrest.entity.KopisOutboundItem;
@@ -48,7 +49,7 @@ class KopisOutboundItemRepositoryTest {
                 .ticketOpenDate(LocalDateTime.of(2026, 9, 1, 10, 0))
                 .build());
         ticketDate = em.persist(TicketDate.builder()
-                .performance(performance).enableDate(LocalDateTime.of(2026, 10, 8, 19, 0)).amountLeft(10L).build());
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), performance)).enableDate(LocalDateTime.of(2026, 10, 8, 19, 0)).amountLeft(10L).build());
     }
 
     @Test

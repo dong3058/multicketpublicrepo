@@ -16,8 +16,11 @@ import com.yeogong.demo.member.domain.entity.Member;
 import com.yeogong.demo.payment.entity.Order;
 import com.yeogong.demo.payment.entity.TicketOrderStatus;
 import com.yeogong.demo.performance.Performance;
+import com.yeogong.demo.ticket.DiscountType;
 import com.yeogong.demo.ticket.TicketType;
+import com.yeogong.demo.ticket.entity.Discount;
 import com.yeogong.demo.ticket.entity.TicketPurChaseLog;
+import com.yeogong.demo.ticket.service.TicketAccountService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,6 +36,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -51,6 +55,8 @@ class KopisTicketExtractionServiceTest {
     private TicketPurchaseLogPort ticketPurchaseLogPort;
     @Mock
     private KopisPort kopisPort;
+    @Mock
+    private TicketAccountService ticketAccountService;
 
     private KopisTicketExtractionService service;
     private ObjectMapper objectMapper;
@@ -59,7 +65,7 @@ class KopisTicketExtractionServiceTest {
     void setUp() {
         objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
         service = new KopisTicketExtractionService(
-                orderPort, ticketPurchaseLogPort, kopisPort,
+                orderPort, ticketPurchaseLogPort, kopisPort, ticketAccountService,
                 new KopisTicketItemMapper(), objectMapper);
     }
 
@@ -175,6 +181,155 @@ class KopisTicketExtractionServiceTest {
         service.stage(1L, LocalDate.of(2026, 3, 10));
 
         verify(kopisPort, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    @DisplayName("활성 시즌 좌석 수를 주문당 한 번만 읽어 예매·취소 모든 티켓 행의 seatReservat에 넣는다")
+    void stage_fillsSeatReservatWithCurrentSeasonAmount() {
+        Order order = order(TicketOrderStatus.CANCEL);
+        ReflectionTestUtils.setField(order, "orderId", 11L);
+        ReflectionTestUtils.setField(order, "paidAt", LocalDateTime.of(2026, 3, 10, 10, 0));
+        ReflectionTestUtils.setField(order, "cancelAt", LocalDateTime.of(2026, 3, 10, 18, 0));
+        ReflectionTestUtils.setField(order, "paidAmount", 0L);
+        ReflectionTestUtils.setField(order, "cancelAmount", 20_000L);
+        TicketPurChaseLog log = TicketPurChaseLog.builder()
+                .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(2L).build();
+
+        when(orderPort.findById(11L)).thenReturn(Optional.of(order));
+        when(ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc(11L)).thenReturn(List.of(log));
+        when(ticketAccountService.findCurrentSeasonAmount(order.getPerformance())).thenReturn(150L);
+
+        service.stage(11L, LocalDate.of(2026, 3, 10));
+
+        ArgumentCaptor<KopisOutboundItem> captor = ArgumentCaptor.forClass(KopisOutboundItem.class);
+        verify(kopisPort, org.mockito.Mockito.times(4)).save(captor.capture());
+        assertThat(captor.getAllValues())
+                .extracting(row -> deserialize(row.getPayload()).getSeatReservat())
+                .containsOnly("150");
+        verify(ticketAccountService).findCurrentSeasonAmount(order.getPerformance());
+    }
+
+    @Test
+    @DisplayName("행마다 할인이 다르면 행별 결제액을 그 행의 티켓에만 나누고, 행의 마지막 티켓이 나머지를 흡수한다")
+    void stage_discountPerLog_allocatesWithinEachLog() {
+        Order order = paidOrder(50L, 24_000L);
+        TicketPurChaseLog student = discountedLog(order, 3L, "학생", DiscountType.PERCENT, "50", 15_001L);
+        TicketPurChaseLog early = discountedLog(order, 1L, "조기 예매", DiscountType.FIXED, "3000", 3_000L);
+        TicketPurChaseLog plain = TicketPurChaseLog.builder()
+                .order(order).unitPrice(2_001L).ticketType(TicketType.NORMAL).count(1L).build();
+        plain.recordDiscount(null, 0L);
+        when(ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc(50L)).thenReturn(List.of(student, early, plain));
+
+        List<TicketListItem> items = stageAndRead(50L, 5);
+
+        // 학생 행 14,999원 → 4,999 + 4,999 + 5,001
+        assertThat(items).extracting(TicketListItem::getNtssAmountSm)
+                .containsExactly(4_999L, 4_999L, 5_001L, 7_000L, 2_001L);
+        assertThat(items).extracting(TicketListItem::getDscntAmout)
+                .containsExactly(5_001L, 5_001L, 4_999L, 3_000L, 0L);
+        assertThat(items).extracting(TicketListItem::getDscntKndNm)
+                .containsExactly("학생", "학생", "학생", "조기 예매", "미적용");
+        assertThat(items).extracting(TicketListItem::getDscntKndCode)
+                .containsExactly("03", "03", "03", "03", "00");
+        assertThat(items.stream().mapToLong(TicketListItem::getNtssAmountSm).sum()).isEqualTo(24_000L);
+    }
+
+    @Test
+    @DisplayName("할인이 섞인 주문을 일부 환불로 취소해도 취소 행의 금액·할인은 예매 행과 같다")
+    void stage_discountPerLog_cancelRowsMatchPaidRows() {
+        Order order = order(TicketOrderStatus.CANCEL);
+        ReflectionTestUtils.setField(order, "orderId", 51L);
+        ReflectionTestUtils.setField(order, "paidAt", LocalDateTime.of(2026, 3, 10, 10, 0));
+        ReflectionTestUtils.setField(order, "cancelAt", LocalDateTime.of(2026, 3, 10, 18, 0));
+        ReflectionTestUtils.setField(order, "paidAmount", 2_000L);
+        ReflectionTestUtils.setField(order, "cancelAmount", 10_000L);
+        when(orderPort.findById(51L)).thenReturn(Optional.of(order));
+        TicketPurChaseLog student = discountedLog(order, 1L, "학생", DiscountType.PERCENT, "50", 5_000L);
+        TicketPurChaseLog early = discountedLog(order, 1L, "조기 예매", DiscountType.FIXED, "3000", 3_000L);
+        student.updateCount(0L);
+        early.updateCount(0L);
+        when(ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc(51L)).thenReturn(List.of(student, early));
+
+        List<TicketListItem> items = stageAndRead(51L, 4);
+
+        assertThat(items)
+                .extracting(TicketListItem::getNtssOrCancl, TicketListItem::getTicketInnb,
+                        TicketListItem::getNtssAmountSm, TicketListItem::getDscntKndNm)
+                .containsExactly(
+                        tuple("1", "51-1", 5_000L, "학생"),
+                        tuple("1", "51-2", 7_000L, "조기 예매"),
+                        tuple("2", "51-1", 5_000L, "학생"),
+                        tuple("2", "51-2", 7_000L, "조기 예매"));
+    }
+
+    @Test
+    @DisplayName("행별 결제액 합이 주문 결제액과 다르면 정가 비례로 나눠 합계를 주문 결제액에 맞춘다")
+    void stage_logSumMismatch_fallsBackToProportional() {
+        Order order = paidOrder(52L, 10_001L);
+        TicketPurChaseLog first = discountedLog(order, 1L, "학생", DiscountType.PERCENT, "50", 5_000L);
+        TicketPurChaseLog second = discountedLog(order, 1L, "조기 예매", DiscountType.FIXED, "3000", 3_000L);
+        when(ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc(52L)).thenReturn(List.of(first, second));
+
+        assertThat(stageAndRead(52L, 2)).extracting(TicketListItem::getNtssAmountSm)
+                .containsExactly(5_000L, 5_001L);
+    }
+
+    @Test
+    @DisplayName("할인명만 채워지고 행별 할인 금액은 없는 과거 주문 — 예매·취소 행 모두 같은 금액과 로그의 할인명으로 나간다")
+    void stage_backfilledLegacyLogs_keepDiscountNameOnPaidAndCancelRows() {
+        Order order = order(TicketOrderStatus.CANCEL);
+        ReflectionTestUtils.setField(order, "orderId", 53L);
+        ReflectionTestUtils.setField(order, "paidAt", LocalDateTime.of(2026, 3, 10, 10, 0));
+        ReflectionTestUtils.setField(order, "cancelAt", LocalDateTime.of(2026, 3, 10, 18, 0));
+        ReflectionTestUtils.setField(order, "paidAmount", 0L);
+        ReflectionTestUtils.setField(order, "cancelAmount", 18_000L); // 정가 20,000원에서 10% 할인
+        when(orderPort.findById(53L)).thenReturn(Optional.of(order));
+        TicketPurChaseLog first = backfilledLog(order);
+        TicketPurChaseLog second = backfilledLog(order);
+        when(ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc(53L)).thenReturn(List.of(first, second));
+
+        assertThat(stageAndRead(53L, 4))
+                .extracting(TicketListItem::getNtssOrCancl, TicketListItem::getTicketInnb,
+                        TicketListItem::getNtssAmountSm, TicketListItem::getDscntAmout,
+                        TicketListItem::getDscntKndCode, TicketListItem::getDscntKndNm)
+                .containsExactly(
+                        tuple("1", "53-1", 9_000L, 1_000L, "03", "학생"),
+                        tuple("1", "53-2", 9_000L, 1_000L, "03", "학생"),
+                        tuple("2", "53-1", 9_000L, 1_000L, "03", "학생"),
+                        tuple("2", "53-2", 9_000L, 1_000L, "03", "학생"));
+    }
+
+    /** 단가 10,000원 1매짜리 과거 구매 로그 — 할인명은 백필됐지만 행별 할인 금액은 알 수 없어 null인 상태를 가정한다. */
+    private TicketPurChaseLog backfilledLog(Order order) {
+        TicketPurChaseLog log = discountedLog(order, 1L, "학생", DiscountType.PERCENT, "10", 1_000L);
+        ReflectionTestUtils.setField(log, "discountAmount", null);
+        return log;
+    }
+
+    private Order paidOrder(Long orderId, long paidAmount) {
+        Order order = order(TicketOrderStatus.SUCCESS);
+        ReflectionTestUtils.setField(order, "orderId", orderId);
+        ReflectionTestUtils.setField(order, "paidAt", LocalDateTime.of(2026, 3, 10, 13, 0));
+        order.recordPaidAmount(paidAmount);
+        when(orderPort.findById(orderId)).thenReturn(Optional.of(order));
+        return order;
+    }
+
+    /** 단가 10,000원인 구매 로그 한 행 */
+    private TicketPurChaseLog discountedLog(Order order, long count, String name, DiscountType type, String value,
+                                            long discountAmount) {
+        TicketPurChaseLog log = TicketPurChaseLog.builder()
+                .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(count).build();
+        log.recordDiscount(Discount.builder().discountName(name).discountType(type).discountValue(value).build(),
+                discountAmount);
+        return log;
+    }
+
+    private List<TicketListItem> stageAndRead(Long orderId, int expectedRows) {
+        service.stage(orderId, LocalDate.of(2026, 3, 10));
+        ArgumentCaptor<KopisOutboundItem> captor = ArgumentCaptor.forClass(KopisOutboundItem.class);
+        verify(kopisPort, org.mockito.Mockito.times(expectedRows)).save(captor.capture());
+        return captor.getAllValues().stream().map(row -> deserialize(row.getPayload())).toList();
     }
 
     private TicketListItem deserialize(String payload) {

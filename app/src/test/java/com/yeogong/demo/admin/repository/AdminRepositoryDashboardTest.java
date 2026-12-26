@@ -1,5 +1,6 @@
 package com.yeogong.demo.admin.repository;
 
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.admin.dto.AdminDashboardResponse;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.member.domain.EmailWhiteList;
@@ -410,7 +411,7 @@ class AdminRepositoryDashboardTest {
 
     private TicketDate persistTicketDate(Performance performance, LocalDateTime enableDate) {
         return em.persist(TicketDate.builder()
-                .performance(performance)
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), performance))
                 .enableDate(enableDate)
                 .amountLeft(50L)
                 .build());

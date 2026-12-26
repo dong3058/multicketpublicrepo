@@ -17,7 +17,10 @@ import com.yeogong.demo.fcm.service.FcmNotificationSender;
 import com.yeogong.demo.alarm.AlarmSourceType;
 import com.yeogong.demo.alarm.event.AlarmNotificationEvent;
 import com.yeogong.demo.inquiry.InquiryType;
+import com.yeogong.demo.event.event.TicketMailEvent;
+import com.yeogong.demo.mail.domain.EmailType;
 import com.yeogong.demo.mail.domain.MemberRejectMailData;
+import com.yeogong.demo.mail.domain.TicketMailData;
 import com.yeogong.demo.mail.service.MailService;
 import com.yeogong.demo.member.business.service.BusinessAuthService;
 import com.yeogong.demo.member.event.MemberMqEvent;
@@ -281,6 +284,23 @@ class RabbitMqManagerTest {
             processBatch(message);
 
             verify(mailService, never()).sendMemberRejectMail(any(), any());
+        }
+
+        @Test
+        @DisplayName("TICKET_MAIL 이벤트는 새로 추가된 메일 상세 필드까지 TicketMailData로 그대로 옮겨 예매 메일을 보낸다")
+        void ticketMail_mapsAllDetailFieldsToMailData() {
+            LocalDateTime showAt = LocalDateTime.of(2026, 12, 25, 19, 30);
+            LocalDateTime cancelledAt = LocalDateTime.of(2026, 12, 2, 9, 15);
+            TicketMailEvent event = new TicketMailEvent(EmailType.TICKET_CANCEL, "buyer@test.com", "관객",
+                    "테스트 공연", showAt, 8_400L, "payment-key-1", "예매자", "테스트 극장", 3L,
+                    "조기예매", "카드", cancelledAt, 12_000L, 1_500L, 10_500L);
+            OutboxCdcMessage message = beginProcessing(OutboxEventType.TICKET_MAIL, event, TicketMailEvent.class);
+
+            processBatch(message);
+
+            verify(mailService).sendTicketMail(EmailType.TICKET_CANCEL, "buyer@test.com", new TicketMailData(
+                    "관객", "테스트 공연", showAt, 8_400L, "payment-key-1", "예매자", "테스트 극장", 3L,
+                    "조기예매", "카드", cancelledAt, 12_000L, 1_500L, 10_500L));
         }
 
         @Test

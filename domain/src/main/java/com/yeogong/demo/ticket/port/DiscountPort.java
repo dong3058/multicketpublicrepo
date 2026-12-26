@@ -1,6 +1,7 @@
 package com.yeogong.demo.ticket.port;
 
 import com.yeogong.demo.ticket.entity.Discount;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -10,6 +11,8 @@ public interface DiscountPort {
     void deleteAllByPerformanceId(Long performanceId);
 
     Optional<Discount> findById(Long id);
+
+    List<Discount> findAllById(Collection<Long> ids);
 
     List<Discount> findByPerformanceIdAndDeletedFalse(Long performanceId);
 

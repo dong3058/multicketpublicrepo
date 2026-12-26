@@ -1,5 +1,6 @@
 package com.yeogong.demo.performancenotice.repository;
 
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.member.domain.EmailWhiteList;
 import com.yeogong.demo.member.domain.LoginType;
@@ -24,6 +25,7 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -37,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 실제 Postgres로 검증한다.
  */
 @DataJpaTest
+@ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, PerformanceNoticeAdvanceRepository.class, PhoneEncryptor.class, OAuthRefreshTokenEncryptor.class})
 @DisplayName("PerformanceNoticeAdvanceRepository — 공연 공지 조회 쿼리 검증")
@@ -232,13 +235,12 @@ class PerformanceNoticeAdvanceRepositoryTest {
                 .area("서울특별시")
                 .member(owner)
                 .build();
-        perf.updateTicketAmount(100L);
         return em.persist(perf);
     }
 
     private TicketDate persistTicketDate(Performance perf, LocalDateTime enableDate) {
         return em.persist(TicketDate.builder()
-                .performance(perf)
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), perf))
                 .enableDate(enableDate)
                 .amountLeft(50L)
                 .build());

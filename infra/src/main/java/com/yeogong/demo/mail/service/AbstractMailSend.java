@@ -23,9 +23,14 @@ public abstract class AbstractMailSend implements MailSend {
     protected abstract  String makeBody(String email,Object data);
     private final TaskExecutor asyncSendThread;
 
+    // 제목에 본문 데이터(공연명 등)를 넣어야 하는 메일만 재정의한다. 기본은 고정 제목.
+    protected String makeSubject(Object data) {
+        return makeSubject();
+    }
+
     @Override
     public void sendMail(String email,Object data) {
-        String subject=makeSubject();
+        String subject=makeSubject(data);
         String body=makeBody(email,data);
         MimeMessage message=createMimeMsg(email,subject,body);
         CompletableFuture.runAsync(()-> javaMailSender.send(message),asyncSendThread)

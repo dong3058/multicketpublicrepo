@@ -32,7 +32,7 @@ public interface TicketDatePort {
 
     void softDeleteAllByPerformanceId(Long performanceId);
 
-    void bulkInsert(Long performanceId, Long seasonId, List<LocalDateTime> enableDates, Long amount);
+    void bulkInsert(Long seasonId, List<LocalDateTime> enableDates, Long amount);
 
     TicketDate save(TicketDate entity);
 

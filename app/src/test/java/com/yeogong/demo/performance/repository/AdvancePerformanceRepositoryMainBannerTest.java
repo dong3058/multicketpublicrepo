@@ -5,6 +5,7 @@ import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.favorite.repository.FavoriteRepositoryAdvance;
 import com.yeogong.demo.genre.GenreAssociation;
 import com.yeogong.demo.genre.GenreEntity;
+import com.yeogong.demo.genre.GenreRepository;
 import com.yeogong.demo.genre.GenreType;
 import com.yeogong.demo.performance.Performance;
 import com.yeogong.demo.performance.dto.reponse.MainBannerPerformanceDto;
@@ -43,6 +44,9 @@ class AdvancePerformanceRepositoryMainBannerTest {
 
     @Autowired
     private AdvancePerformanceRepository repository;
+
+    @Autowired
+    private GenreRepository genreRepository;
 
     @Nested
     @DisplayName("창작자 등록 공연 (creatorRegistered = true)")
@@ -238,7 +242,9 @@ class AdvancePerformanceRepositoryMainBannerTest {
                 .price(10_000L)
                 .build());
         if (withVisibleGenre) {
-            GenreEntity genre = em.persist(GenreEntity.of(GenreType.PLAY));
+            // Genre는 다른 테스트 클래스·GenreInitializer와 공유하는 고정 카탈로그라, 무조건 persist하면
+            // 같은 genre_type을 먼저 만든 쪽과 유니크 제약 충돌이 난다 — 있으면 재사용한다.
+            GenreEntity genre = genreRepository.findByGenreType(GenreType.PLAY).orElseGet(() -> em.persist(GenreEntity.of(GenreType.PLAY)));
             em.persist(GenreAssociation.forPerformance(performance, genre));
         }
         return performance;

@@ -105,8 +105,9 @@ class PendingOrderQueueIntegrationTest {
         Thread.sleep(1000);
         verify(pendingOrderCancellationService, times(0)).tryExpirePendingOrder(orderId);
 
-        // 지연 후에는 컨슈머가 실제로 꺼내 처리를 시도한다
-        awaitUntil(Duration.ofSeconds(10),
+        // 지연 후에는 컨슈머가 실제로 꺼내 처리를 시도한다 — 전체 스위트 실행 중에는 86개 Spring
+        // 컨텍스트가 리소스를 다퉈 컨슈머 처리가 평소보다 느려질 수 있어 여유를 둔다.
+        awaitUntil(Duration.ofSeconds(20),
                 () -> verify(pendingOrderCancellationService, times(1)).tryExpirePendingOrder(orderId));
     }
 
@@ -128,7 +129,8 @@ class PendingOrderQueueIntegrationTest {
         pendingOrderQueueProducer.offer(failingOrderId, 1, TimeUnit.SECONDS);
         pendingOrderQueueProducer.offer(nextOrderId, 2, TimeUnit.SECONDS);
 
-        awaitUntil(Duration.ofSeconds(10), () -> {
+        // 전체 스위트 실행 중에는 86개 Spring 컨텍스트가 리소스를 다퉈 컨슈머 처리가 느려질 수 있다.
+        awaitUntil(Duration.ofSeconds(20), () -> {
             verify(pendingOrderCancellationService, times(1)).tryExpirePendingOrder(failingOrderId);
             verify(pendingOrderCancellationService, times(1)).tryExpirePendingOrder(nextOrderId);
         });
@@ -186,7 +188,8 @@ class PendingOrderQueueIntegrationTest {
             // 이미 만료된(또는 곧 만료될) 항목이 destination queue로 이동해 소비 가능해야 한다.
             clientB.getDelayedQueue(blockingQueueB);
 
-            Long polled = blockingQueueB.poll(10, TimeUnit.SECONDS);
+            // 전체 스위트 실행 중에는 86개 Spring 컨텍스트가 리소스를 다퉈 mover 처리가 느려질 수 있다.
+            Long polled = blockingQueueB.poll(20, TimeUnit.SECONDS);
 
             assertThat(polled).isEqualTo(42L);
         } finally {

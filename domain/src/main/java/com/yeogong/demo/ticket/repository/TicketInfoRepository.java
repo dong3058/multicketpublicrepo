@@ -1,6 +1,5 @@
 package com.yeogong.demo.ticket.repository;
 
-import com.yeogong.demo.ticket.TicketType;
 import com.yeogong.demo.ticket.entity.TicketInfo;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -12,19 +11,24 @@ import java.util.Optional;
 
 public interface TicketInfoRepository extends JpaRepository<TicketInfo, Long> {
 
-    List<TicketInfo> findByPerformanceId(Long performanceId);
+    List<TicketInfo> findBySeason_PerformanceId(Long performanceId);
 
-    List<TicketInfo> findByPerformanceIdAndDeletedFalse(Long performanceId);
+    List<TicketInfo> findBySeason_PerformanceIdAndDeletedFalse(Long performanceId);
 
+    // 벌크 UPDATE/DELETE는 조인을 쓸 수 없어 공연의 시즌을 서브쿼리로 고른다. 공연 삭제는 시즌을 먼저 삭제 표시하므로
+    // 시즌의 deleted로 거르면 안 된다 — 거르면 한 건도 바뀌지 않는다.
     @Modifying
-    @Query("DELETE FROM TicketInfo ti WHERE ti.performance.id = :performanceId")
+    @Query("DELETE FROM TicketInfo ti " +
+           "WHERE ti.season.id IN (SELECT s.id FROM PerformanceSeason s WHERE s.performance.id = :performanceId)")
     void deleteByPerformanceId(@Param("performanceId") Long performanceId);
 
     @Modifying
-    @Query("UPDATE TicketInfo ti SET ti.deleted = true WHERE ti.performance.id = :performanceId AND ti.deleted = false")
+    @Query("UPDATE TicketInfo ti SET ti.deleted = true " +
+           "WHERE ti.season.id IN (SELECT s.id FROM PerformanceSeason s WHERE s.performance.id = :performanceId) " +
+           "AND ti.deleted = false")
     void softDeleteAllByPerformanceId(@Param("performanceId") Long performanceId);
 
-    boolean existsByPerformanceIdAndTicketType(Long performanceId, TicketType ticketType);
+    boolean existsBySeason_PerformanceIdAndTicketType(Long performanceId, String ticketType);
 
     List<TicketInfo> findBySeasonIdAndDeletedFalse(Long seasonId);
 
@@ -35,5 +39,5 @@ public interface TicketInfoRepository extends JpaRepository<TicketInfo, Long> {
            "AND ti.ticketType = :ticketType AND ti.deleted = false")
     Optional<TicketInfo> findByTicketDateIdAndTicketType(
             @Param("ticketDateId") Long ticketDateId,
-            @Param("ticketType") TicketType ticketType);
+            @Param("ticketType") String ticketType);
 }

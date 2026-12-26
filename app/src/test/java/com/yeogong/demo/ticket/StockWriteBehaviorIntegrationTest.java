@@ -1,5 +1,7 @@
 package com.yeogong.demo.ticket;
 
+import com.yeogong.demo.performance.entity.PerformanceSeason;
+import com.yeogong.demo.performance.repository.PerformanceSeasonRepository;
 import com.yeogong.demo.DemoApplication;
 import com.yeogong.demo.config.batch.ThreadConfig;
 import com.yeogong.demo.config.infra.RedisConfig;
@@ -21,12 +23,16 @@ import com.yeogong.demo.payment.port.PaymentWebhookVerifier;
 import com.yeogong.demo.payment.repository.OrderRepository;
 import com.yeogong.demo.payment.service.PaymentTransactionService;
 import com.yeogong.demo.performance.Performance;
+import com.yeogong.demo.performance.entity.PerformanceSeason;
 import com.yeogong.demo.performance.overseas.repository.OverseaAdvanceRepository;
 import com.yeogong.demo.performance.repository.AdvancePerformanceRepository;
 import com.yeogong.demo.performance.repository.PerformanceRepository;
+import com.yeogong.demo.performance.repository.PerformanceSeasonRepository;
 import com.yeogong.demo.performance.service.KopisScheduler;
 import com.yeogong.demo.ticket.dto.TicketPurchaseItem;
+import com.yeogong.demo.ticket.dto.TicketPurchaseItemV3;
 import com.yeogong.demo.ticket.dto.TicketPurchaseRequest;
+import com.yeogong.demo.ticket.dto.TicketPurchaseRequestV3;
 import com.yeogong.demo.ticket.entity.Discount;
 import com.yeogong.demo.ticket.entity.TicketDate;
 import com.yeogong.demo.ticket.entity.TicketInfo;
@@ -65,6 +71,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * 재고를 건드리는 쓰기 경로(예매·취소 확정·결제 실패·웹훅 취소·결제대기 정리)가 DB에 무엇을 남기는지를 실제 Postgres에서
@@ -93,6 +100,7 @@ class StockWriteBehaviorIntegrationTest {
     @Autowired private PaymentTransactionService paymentTransactionService;
     @Autowired private MemberRepository memberRepository;
     @Autowired private PerformanceRepository performanceRepository;
+    @Autowired private PerformanceSeasonRepository seasonRepository;
     @Autowired private TicketDateRepository ticketDateRepository;
     @Autowired private TicketInfoRepository ticketInfoRepository;
     @Autowired private DiscountRepository discountRepository;
@@ -105,6 +113,7 @@ class StockWriteBehaviorIntegrationTest {
     private final List<Long> memberIds = new ArrayList<>();
     private final List<Long> discountIds = new ArrayList<>();
     private Performance performance;
+    private PerformanceSeason season;
     private TicketDate ticketDate;
 
     @AfterEach
@@ -123,8 +132,9 @@ class StockWriteBehaviorIntegrationTest {
         }
         discountIds.forEach(discountRepository::deleteById);
         if (performance != null) {
-            jdbc.update("DELETE FROM ticket_info WHERE performance_id = ?", performance.getId());
-            jdbc.update("DELETE FROM ticket_date WHERE performance_id = ?", performance.getId());
+            jdbc.update("DELETE FROM ticket_info WHERE season_id IN (SELECT id FROM performance_season WHERE performance_id = ?)", performance.getId());
+            jdbc.update("DELETE FROM ticket_date WHERE season_id IN (SELECT id FROM performance_season WHERE performance_id = ?)", performance.getId());
+            jdbc.update("DELETE FROM performance_season WHERE performance_id = ?", performance.getId());
             performanceRepository.deleteById(performance.getId());
         }
         memberIds.forEach(memberRepository::deleteById);
@@ -163,7 +173,6 @@ class StockWriteBehaviorIntegrationTest {
             assertThat(o.get("ticket_received")).isEqualTo(false);
             assertThat(o.get("applied_discount_type")).isNull();
             assertThat(o.get("applied_discount_value")).isNull();
-            assertThat(o.get("applied_discount_name")).isNull();
             assertThat(o.get("paid_at")).isNull();
             assertThat(o.get("cancel_at")).isNull();
             assertThat(ts(o, "enable_date")).isEqualTo(ticketDate.getEnableDate().truncatedTo(ChronoUnit.MICROS));
@@ -220,7 +229,7 @@ class StockWriteBehaviorIntegrationTest {
             givenPerformance(UNIT_PRICE, TOTAL_SEATS);
             Member member = givenMember(true);
             Discount discount = discountRepository.save(Discount.builder()
-                    .performance(performance).discountName("조기 예매").discountType(DiscountType.PERCENT).discountValue("10")
+                    .season(season).discountName("조기 예매").discountType(DiscountType.PERCENT).discountValue("10")
                     .build());
             discountIds.add(discount.getId());
 
@@ -229,9 +238,40 @@ class StockWriteBehaviorIntegrationTest {
             Map<String, Object> o = order(result.order().getOrderId());
             assertThat(o.get("applied_discount_type")).isEqualTo("PERCENT");
             assertThat(o.get("applied_discount_value")).isEqualTo("10");
-            assertThat(o.get("applied_discount_name")).isEqualTo("조기 예매");
+            // 할인명은 주문이 아니라 구매 로그 행에만 남는다.
+            assertThat(logs(result.order().getOrderId())).singleElement()
+                    .satisfies(l -> assertThat(l.get("applied_discount_name")).isEqualTo("조기 예매"));
             assertThat(o.get("paid_amount")).isEqualTo(18_000L);
             assertThat(o.get("discount_amount")).isEqualTo(2_000L);
+        }
+
+        @Test
+        @DisplayName("v3 줄별 할인 → 구매 로그가 줄마다 한 행씩, 각자의 할인 종류·값·이름·금액으로 저장된다")
+        void mixedDiscountPurchase_writesDiscountPerLog() {
+            givenPerformance(UNIT_PRICE, TOTAL_SEATS);
+            Member member = givenMember(true);
+            Long studentId = givenDiscount("학생", DiscountType.PERCENT, "10");
+            Long earlyId = givenDiscount("조기 예매", DiscountType.FIXED, "3000");
+
+            TicketOrderTransactionService.Result result = purchaseV3(member,
+                    itemV3(1L, studentId), itemV3(2L, earlyId), itemV3(1L, null));
+
+            Long orderId = result.order().getOrderId();
+            assertThat(logs(orderId))
+                    .extracting(l -> l.get("count"), l -> l.get("applied_discount_type"),
+                            l -> l.get("applied_discount_value"), l -> l.get("applied_discount_name"),
+                            l -> l.get("discount_amount"))
+                    // 주문 단위 할인명을 로그 id 순으로 잇기 때문에, id가 요청 줄 순서대로 매겨져야 한다.
+                    .containsExactly(
+                            tuple(1L, "PERCENT", "10", "학생", 1_000L),
+                            tuple(2L, "FIXED", "3000", "조기 예매", 6_000L),
+                            tuple(1L, null, null, null, 0L));
+            Map<String, Object> o = order(orderId);
+            assertThat(o.get("applied_discount_type")).isNull();
+            assertThat(o.get("applied_discount_value")).isNull();
+            assertThat(o.get("paid_amount")).isEqualTo(33_000L);
+            assertThat(o.get("discount_amount")).isEqualTo(7_000L);
+            assertThat(amountLeft()).isEqualTo(TOTAL_SEATS - 4);
         }
 
         @Test
@@ -520,12 +560,18 @@ class StockWriteBehaviorIntegrationTest {
                 .area("서울특별시")
                 .start_date(LocalDateTime.now().plusDays(30))
                 .build();
-        perf.updateTicketAmount(TOTAL_SEATS);
         performance = performanceRepository.save(perf);
-        ticketInfoRepository.save(TicketInfo.builder()
-                .performance(performance).ticketType(TicketType.NORMAL).price(unitPrice).build());
-        ticketDate = ticketDateRepository.save(TicketDate.builder()
+        // 재고 복원 상한은 회차가 속한 시즌의 좌석 수다.
+        season = seasonRepository.save(PerformanceSeason.builder()
                 .performance(performance)
+                .seasonNo(1)
+                .startDate(performance.getStart_date())
+                .amount(TOTAL_SEATS)
+                .build());
+        ticketInfoRepository.save(TicketInfo.builder()
+                .season(season).ticketType(TicketType.NORMAL).price(unitPrice).build());
+        ticketDate = ticketDateRepository.save(TicketDate.builder()
+                .season(season)
                 .enableDate(LocalDateTime.now().plusDays(20).withNano(123_456_000))
                 .amountLeft(seats)
                 .build());
@@ -569,6 +615,34 @@ class StockWriteBehaviorIntegrationTest {
                 member, ticketDate, performance, Map.of(TicketType.NORMAL, unitPrice), req, ReservationChannel.WEB);
     }
 
+    private Long givenDiscount(String name, DiscountType type, String value) {
+        Long id = discountRepository.save(Discount.builder()
+                .season(season).discountName(name).discountType(type).discountValue(value).build()).getId();
+        discountIds.add(id);
+        return id;
+    }
+
+    private TicketPurchaseItemV3 itemV3(long count, Long discountId) {
+        TicketPurchaseItemV3 item = new TicketPurchaseItemV3();
+        ReflectionTestUtils.setField(item, "ticketType", TicketType.NORMAL);
+        ReflectionTestUtils.setField(item, "count", count);
+        ReflectionTestUtils.setField(item, "discountId", discountId);
+        return item;
+    }
+
+    private TicketOrderTransactionService.Result purchaseV3(Member member, TicketPurchaseItemV3... items) {
+        TicketPurchaseRequestV3 req = new TicketPurchaseRequestV3();
+        ReflectionTestUtils.setField(req, "ticketDateId", ticketDate.getId());
+        ReflectionTestUtils.setField(req, "performanceId", performance.getId());
+        ReflectionTestUtils.setField(req, "ticketItems", List.of(items));
+        ReflectionTestUtils.setField(req, "buyerName", "예매자");
+        ReflectionTestUtils.setField(req, "buyerBirthDate", LocalDate.of(2000, 5, 5));
+        ReflectionTestUtils.setField(req, "buyerEmail", "buyer@test.com");
+        ReflectionTestUtils.setField(req, "buyerPhoneNumber", "01011112222");
+        return ticketOrderTransactionService.createOrderAndDeduct(
+                member, ticketDate, performance, Map.of(TicketType.NORMAL, unitPrice), req, ReservationChannel.WEB);
+    }
+
     /** 유료 예매 후 결제 확정까지 마친 SUCCESS 주문 */
     private Long paidSuccessOrder(Member member, long count) {
         Long orderId = purchase(member, count, null).order().getOrderId();
@@ -581,7 +655,7 @@ class StockWriteBehaviorIntegrationTest {
     }
 
     private List<Map<String, Object>> logs(Long orderId) {
-        return jdbc.queryForList("SELECT * FROM ticket_pur_chase_log WHERE order_order_id = ?", orderId);
+        return jdbc.queryForList("SELECT * FROM ticket_pur_chase_log WHERE order_order_id = ? ORDER BY id", orderId);
     }
 
     private long amountLeft() {

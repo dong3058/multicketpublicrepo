@@ -6,6 +6,7 @@ import java.util.Map;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.genre.GenreAssociation;
 import com.yeogong.demo.genre.GenreEntity;
+import com.yeogong.demo.genre.GenreRepository;
 import com.yeogong.demo.genre.GenreType;
 import com.yeogong.demo.member.domain.EmailWhiteList;
 import com.yeogong.demo.member.domain.LoginType;
@@ -21,7 +22,9 @@ import com.yeogong.demo.payment.entity.TicketOrderStatus;
 import com.yeogong.demo.performance.Performance;
 import com.yeogong.demo.performance.entity.PerformanceSeason;
 import com.yeogong.demo.performance.dto.Region;
+import com.yeogong.demo.ticket.DiscountType;
 import com.yeogong.demo.ticket.TicketType;
+import com.yeogong.demo.ticket.entity.Discount;
 import com.yeogong.demo.ticket.entity.TicketDate;
 import com.yeogong.demo.ticket.entity.TicketPurChaseLog;
 import com.yeogong.demo.util.crypto.OAuthRefreshTokenEncryptor;
@@ -57,6 +60,7 @@ class OrderAdvanceRepositoryDashboardTest {
 
     @Autowired private TestEntityManager em;
     @Autowired private OrderAdvanceRepositoryImpl orderAdvanceRepository;
+    @Autowired private GenreRepository genreRepository;
 
     private Member creator;
     private Member buyer;
@@ -126,7 +130,9 @@ class OrderAdvanceRepositoryDashboardTest {
     void benchmarkQueries_executeAgainstRealDb() {
         Performance mine = persistPerformance("내 공연", "서울특별시");
         Performance peer = persistPerformance("비교 공연", "서울특별시");
-        GenreEntity genre = em.persist(GenreEntity.of(GenreType.PLAY));
+        // Genre는 다른 테스트 클래스·GenreInitializer와 공유하는 고정 카탈로그라, 무조건 persist하면
+        // 같은 genre_type을 먼저 만든 쪽과 유니크 제약 충돌이 난다 — 있으면 재사용한다.
+        GenreEntity genre = genreRepository.findByGenreType(GenreType.PLAY).orElseGet(() -> em.persist(GenreEntity.of(GenreType.PLAY)));
         em.persist(GenreAssociation.forPerformance(mine, genre));
         em.persist(GenreAssociation.forPerformance(peer, genre));
 
@@ -263,6 +269,126 @@ class OrderAdvanceRepositoryDashboardTest {
 
         assertThat(orderAdvanceRepository.getSettlementCandidatesForTicketDates(List.of(session.getId()))).hasSize(1);
         assertThat(orderAdvanceRepository.getOrderAggsForSummary(ended.getId(), session.getId())).hasSize(1);
+    }
+
+    @Nested
+    @DisplayName("할인별 수량(discountSummary) — 예매자 목록 / CSV 조회")
+    class DiscountSummary {
+
+        private Performance performance;
+        private TicketDate session;
+        private Discount veteran;
+        private Discount student;
+
+        @BeforeEach
+        void setUpDiscounts() {
+            performance = persistPerformance("할인공연", "서울특별시");
+            session = persistTicketDate(performance, LocalDateTime.now().plusDays(5), 100L);
+            veteran = persistDiscount("국가유공자", DiscountType.PERCENT, "50");
+            student = persistDiscount("학생", DiscountType.FIXED, "3000");
+        }
+
+        @Test
+        @DisplayName("주문별로 구매 로그 id 순서대로 할인 매수를 합쳐 내려주고, 할인이 없는 주문은 null이다")
+        void summaryPerOrder_inLogIdOrder() {
+            Order mixed = persistOrder(performance, session, TicketOrderStatus.SUCCESS, LocalDateTime.now());
+            TicketPurChaseLog first = persistLog(mixed, veteran, 1L);
+            persistLog(mixed, student, 1L);
+            persistLog(mixed, veteran, 1L);
+            persistLog(mixed, null, 4L); // 같은 주문의 할인 미적용 매수는 세지 않는다
+            Order plain = persistOrder(performance, session, TicketOrderStatus.SUCCESS, LocalDateTime.now());
+            persistLog(plain, null, 2L);
+            Object firstLogId = em.getId(first);
+            em.flush();
+            em.clear();
+            // 첫 행을 다시 써서 물리적 저장 순서를 맨 뒤로 보낸다 — 정렬이 없으면 "학생"이 먼저 나올 수 있다.
+            em.getEntityManager().createNativeQuery("UPDATE ticket_pur_chase_log SET count = count WHERE id = ?1")
+                    .setParameter(1, firstLogId).executeUpdate();
+
+            assertThat(rows()).extracting(CreatorReservationRowDto::getDiscountSummary)
+                    .containsExactly("국가유공자2 / 학생1", null);
+            assertThat(orderAdvanceRepository.getReservationsByTicketDate(performance.getId(), session.getId()))
+                    .extracting(CreatorReservationDto::getDiscountSummary)
+                    .containsExactly("국가유공자2 / 학생1", null);
+            assertThat(orderAdvanceRepository.getReservationsByPerformance(performance.getId(), null, null))
+                    .extracting(CreatorReservationDto::getDiscountSummary)
+                    .containsExactly("국가유공자2 / 학생1", null);
+        }
+
+        @Test
+        @DisplayName("취소 주문은 count가 0이어도 예매 시점 매수(originalCount)로 센다")
+        void cancelledOrder_usesOriginalCount() {
+            Order cancel = persistOrder(performance, session, TicketOrderStatus.CANCEL, LocalDateTime.now());
+            persistLog(cancel, student, 3L).updateCount(0L);
+            em.flush();
+            em.clear();
+
+            assertThat(rows()).extracting(CreatorReservationRowDto::getDiscountSummary).containsExactly("학생3");
+            assertThat(orderAdvanceRepository.getReservationsByTicketDate(performance.getId(), session.getId()))
+                    .extracting(CreatorReservationDto::getDiscountSummary).containsExactly("학생3");
+        }
+
+        @Test
+        @DisplayName("CSV 묶음 반출 — 묶음이 나뉘어도 각 주문에 자기 할인 요약이 붙는다")
+        void chunkedExport_keepsSummaryPerOrder() {
+            persistDiscountedOrders(5);
+
+            List<CreatorReservationDto> byDate = new ArrayList<>();
+            orderAdvanceRepository.forEachReservationChunkByTicketDate(
+                    performance.getId(), session.getId(), 2, byDate::addAll);
+            List<CreatorReservationDto> byPerformance = new ArrayList<>();
+            orderAdvanceRepository.forEachReservationChunkByPerformance(
+                    performance.getId(), null, null, 2, byPerformance::addAll);
+
+            assertThat(byDate).extracting(CreatorReservationDto::getDiscountSummary)
+                    .containsExactly("학생1", "학생2", "학생3", "학생4", "학생5");
+            assertThat(byPerformance).extracting(CreatorReservationDto::getDiscountSummary)
+                    .containsExactly("학생1", "학생2", "학생3", "학생4", "학생5");
+        }
+
+        @Test
+        @DisplayName("예매자 목록 — 페이지가 나뉘어도 각 주문에 자기 할인 요약이 붙는다")
+        void pagedRows_keepSummaryPerOrder() {
+            persistDiscountedOrders(11);
+
+            List<CreatorReservationRowDto> firstPage = rows();
+            List<CreatorReservationRowDto> secondPage = orderAdvanceRepository.getReservationRows(
+                    performance.getId(), session.getId(), firstPage.get(firstPage.size() - 1).getOrderId(), null).reservations;
+
+            assertThat(firstPage).extracting(CreatorReservationRowDto::getDiscountSummary)
+                    .containsExactly("학생1", "학생2", "학생3", "학생4", "학생5",
+                            "학생6", "학생7", "학생8", "학생9", "학생10");
+            assertThat(secondPage).extracting(CreatorReservationRowDto::getDiscountSummary).containsExactly("학생11");
+        }
+
+        private List<CreatorReservationRowDto> rows() {
+            return orderAdvanceRepository.getReservationRows(performance.getId(), session.getId(), 0L, null).reservations;
+        }
+
+        /** i번째 주문은 학생 할인 i장 — 요약이 다른 주문에 붙으면 매수로 드러난다. */
+        private void persistDiscountedOrders(int orderCount) {
+            for (long i = 1; i <= orderCount; i++) {
+                persistLog(persistOrder(performance, session, TicketOrderStatus.SUCCESS, LocalDateTime.now()), student, i);
+            }
+            em.flush();
+            em.clear();
+        }
+
+        private Discount persistDiscount(String name, DiscountType type, String value) {
+            return em.persist(Discount.builder()
+                    .season(seasonOf(performance))
+                    .discountName(name)
+                    .discountType(type)
+                    .discountValue(value)
+                    .build());
+        }
+
+        private TicketPurChaseLog persistLog(Order order, Discount discount, long count) {
+            TicketPurChaseLog log = TicketPurChaseLog.builder()
+                    .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(count).build();
+            log.recordDiscount(discount, discount == null ? 0L : 1_000L * count);
+            return em.persist(log);
+        }
     }
 
     @Nested
@@ -447,13 +573,11 @@ class OrderAdvanceRepositoryDashboardTest {
                 .startDate(performance.getStart_date())
                 .endDate(performance.getEnd_date())
                 .ticketOpenDate(performance.getTicketOpenDate())
-                .amount(performance.getTicketAmount())
                 .build()));
     }
 
     private TicketDate persistTicketDate(Performance performance, LocalDateTime enableDate, Long amountLeft) {
         return em.persist(TicketDate.builder()
-                .performance(performance)
                 .season(seasonOf(performance))
                 .enableDate(enableDate)
                 .amountLeft(amountLeft)

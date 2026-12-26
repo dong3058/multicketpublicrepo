@@ -117,6 +117,21 @@ class CustomOAuth2ServiceTest {
     }
 
     @Test
+    @DisplayName("이메일로 찾은 회원이 다른 소셜 제공자로 가입한 계정이면 거부하고 새로 만들지도 않는다")
+    void resolveMember_existingOtherProviderMember_throwsNonMemberException() {
+        Member member = buildMember(EMAIL, LoginType.KAKAO, MemberStatus.COMPLETE);
+        when(memberRepository.findByLoginTypeAndProviderId(LoginType.GOOGLE, PROVIDER_ID))
+                .thenReturn(Optional.empty());
+        when(memberRepository.findByEmail(EMAIL)).thenReturn(Optional.of(member));
+
+        assertThatThrownBy(() -> customOAuth2Service.resolveMember(response(LoginType.GOOGLE, PROVIDER_ID, EMAIL)))
+                .isInstanceOf(NonMemberException.class)
+                .hasMessageContaining("다른 소셜 로그인");
+
+        verify(memberRepository, never()).saveMember(any());
+    }
+
+    @Test
     @DisplayName("찾은 회원이 탈퇴(DELETED, 하드 삭제 전) 상태면 복구하지 않고 거부한다")
     void resolveMember_deletedMember_throws() {
         Member member = buildMember(EMAIL, LoginType.GOOGLE, MemberStatus.DELETED);

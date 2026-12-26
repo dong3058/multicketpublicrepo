@@ -76,7 +76,9 @@ class OutboxDuplicateDeliveryIntegrationTest {
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private InboxEventService inboxEventService;
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    // 전체 스위트 실행 중에는 86개 Spring 컨텍스트가 번갈아 뜨고 닫히며 리소스를 다퉈 컨슈머 처리가
+    // 평소보다 느려질 수 있다 — 격리 실행 기준 여유(20초)보다 넉넉하게 둔다.
+    private static final Duration TIMEOUT = Duration.ofSeconds(40);
 
     private final List<UUID> eventIds = new ArrayList<>();
     private final List<Long> refIds = new ArrayList<>();
@@ -161,7 +163,9 @@ class OutboxDuplicateDeliveryIntegrationTest {
         publish(message);
 
         awaitStatus(message.eventId(), "DONE");
-        Thread.sleep(2_000);
+        // DONE 표시와 FCM 발송은 같은 트랜잭션이 아니라 markDone 커밋 후 비동기로 일어나므로, DONE이
+        // 보여도 발송 호출이 아직 sends 맵에 반영 전일 수 있다 — 고정 sleep 대신 나타날 때까지 기다린다.
+        awaitCondition(() -> sends.containsKey(event.subject()));
         assertThat(sends.get(event.subject()).get()).isEqualTo(1);
     }
 

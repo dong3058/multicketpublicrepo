@@ -38,7 +38,7 @@ public interface OrderStockPort {
      * 아래를 한꺼번에 반영한다.
      * <ul>
      *   <li>주문의 상태·결제 금액·취소 금액·취소 시각을 {@code released}(도메인 메서드로 이미 바꾼 값)로 갱신</li>
-     *   <li>구매 로그 수량 합계만큼 회차 재고 복원 — 공연 총좌석을 넘으면 복원하지 않는다</li>
+     *   <li>구매 로그 수량 합계만큼 회차 재고 복원 — 회차가 속한 시즌의 총좌석을 넘으면 복원하지 않는다</li>
      *   <li>구매 로그 수량을 0으로(원래 매수는 originalCount에 남는다)</li>
      *   <li>{@code outboxEvents} 적재</li>
      * </ul>

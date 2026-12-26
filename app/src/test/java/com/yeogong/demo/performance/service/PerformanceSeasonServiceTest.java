@@ -101,8 +101,8 @@ class PerformanceSeasonServiceTest {
             assertThat(created.getStartDate()).isEqualTo(dates.get(0));
             assertThat(created.getEndDate()).isEqualTo(dates.get(1));
             assertThat(created.getAmount()).isEqualTo(100L);
-            verify(ticketInfoPort).bulkInsert(PERFORMANCE_ID, 202L, infos);
-            verify(ticketDatePort).bulkInsert(PERFORMANCE_ID, 202L, dates, 100L);
+            verify(ticketInfoPort).bulkInsert(202L, infos);
+            verify(ticketDatePort).bulkInsert(202L, dates, 100L);
         }
 
         @Test
@@ -114,6 +114,20 @@ class PerformanceSeasonServiceTest {
 
             assertThat(created.getAmount()).isNull();
             verifyNoInteractions(ticketInfoPort, ticketDatePort);
+        }
+
+        @Test
+        @DisplayName("NORMAL이 아닌 티켓 종류가 섞이면 시즌 행도 만들지 않고 거부한다")
+        void create_unsupportedTicketType_rejectedBeforeAnySave() {
+            List<TicketInfoRequest> infos = List.of(
+                    new TicketInfoRequest(TicketType.NORMAL, 30_000L), new TicketInfoRequest("VIP", 50_000L));
+
+            assertThatThrownBy(() -> seasonService.createSeason(performance, 1, LocalDateTime.now().plusDays(1), 100L,
+                    List.of(LocalDateTime.now().plusDays(6)), infos, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("VIP");
+
+            verifyNoInteractions(seasonPort, ticketInfoPort, ticketDatePort);
         }
     }
 
@@ -143,7 +157,7 @@ class PerformanceSeasonServiceTest {
             assertThat(next.getAmount()).isEqualTo(100L);
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<TicketInfoRequest>> captor = ArgumentCaptor.forClass(List.class);
-            verify(ticketInfoPort).bulkInsert(eq(PERFORMANCE_ID), eq(202L), captor.capture());
+            verify(ticketInfoPort).bulkInsert(eq(202L), captor.capture());
             assertThat(captor.getValue()).extracting(TicketInfoRequest::getPrice).containsExactly(50_000L, 80_000L);
             verify(discountPort).saveAll(argThat(list -> ((List<?>) list).size() == 1));
         }
@@ -320,6 +334,24 @@ class PerformanceSeasonServiceTest {
         }
 
         @Test
+        @DisplayName("NORMAL이 아닌 티켓 종류로는 추가도 변경도 할 수 없다")
+        void unsupportedTicketType_throws() {
+            TicketInfo first = buildTicketInfo(1L, 50_000L);
+            when(ticketInfoPort.findById(1L)).thenReturn(Optional.of(first));
+
+            assertThatThrownBy(() -> diff(null, null, List.of(new TicketInfoUpdateRequest(null, "VIP", 10_000L, false)), null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("VIP");
+            assertThatThrownBy(() -> diff(null, null, List.of(new TicketInfoUpdateRequest(1L, "VIP", 10_000L, false)), null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("VIP");
+
+            verify(ticketInfoPort, never()).save(any());
+            assertThat(first.getTicketType()).isEqualTo(TicketType.NORMAL);
+            assertThat(first.getPrice()).isEqualTo(50_000L);
+        }
+
+        @Test
         @DisplayName("반영 후 남은 티켓 종류가 없으면 거부된다")
         void noneLeft_throws() {
             TicketInfo only = buildTicketInfo(1L, 50_000L);
@@ -398,7 +430,7 @@ class PerformanceSeasonServiceTest {
 
     private void diff(Long amount, List<TicketDateUpdateRequest> dates, List<TicketInfoUpdateRequest> infos,
                       List<DiscountUpdateRequest> discounts) {
-        seasonService.applySeasonDiff(performance, null, season, amount, dates, infos, discounts, LocalDateTime.now());
+        seasonService.applySeasonDiff(null, season, amount, dates, infos, discounts, LocalDateTime.now());
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -406,7 +438,7 @@ class PerformanceSeasonServiceTest {
     // ═══════════════════════════════════════════════════════════════════
 
     @Test
-    @DisplayName("syncPerformanceSummary: 활성 시즌 id·시작일·예매 가능 일자·종료일·좌석 수·최저가가 활성 시즌 값이 된다")
+    @DisplayName("syncPerformanceSummary: 활성 시즌 id·시작일·예매 가능 일자·종료일·최저가가 활성 시즌 값이 된다")
     void sync_usesCurrentSeason() {
         PerformanceSeason second = buildSeason(SEASON_ID + 1, 2, LocalDateTime.now().plusDays(40),
                 LocalDateTime.now().plusDays(70), LocalDateTime.now().plusDays(20), 150L);
@@ -420,7 +452,6 @@ class PerformanceSeasonServiceTest {
         assertThat(performance.getStart_date()).isEqualTo(season.getStartDate());
         assertThat(performance.getTicketOpenDate()).isEqualTo(season.getTicketOpenDate());
         assertThat(performance.getEnd_date()).isEqualTo(season.getEndDate());
-        assertThat(performance.getTicketAmount()).isEqualTo(100L);
         assertThat(performance.getPrice()).isEqualTo(50_000L);
     }
 
@@ -441,7 +472,6 @@ class PerformanceSeasonServiceTest {
         assertThat(performance.getCurrentSeasonId()).isEqualTo(next.getId());
         assertThat(performance.getStart_date()).isEqualTo(next.getStartDate());
         assertThat(performance.getEnd_date()).isEqualTo(next.getEndDate());
-        assertThat(performance.getTicketAmount()).isEqualTo(150L);
         assertThat(performance.getPrice()).isEqualTo(40_000L);
 
         assertThat(seasonService.refreshCurrentSeason(PERFORMANCE_ID)).isFalse();
@@ -487,22 +517,19 @@ class PerformanceSeasonServiceTest {
     }
 
     private TicketDate buildTicketDate(Long id, LocalDateTime enableDate, Long amountLeft) {
-        TicketDate td = TicketDate.builder()
-                .performance(performance).season(season).enableDate(enableDate).amountLeft(amountLeft).build();
+        TicketDate td = TicketDate.builder().season(season).enableDate(enableDate).amountLeft(amountLeft).build();
         ReflectionTestUtils.setField(td, "id", id);
         return td;
     }
 
     private TicketInfo buildTicketInfo(Long id, Long price) {
-        TicketInfo info = TicketInfo.builder()
-                .performance(performance).season(season).ticketType(TicketType.NORMAL).price(price).build();
+        TicketInfo info = TicketInfo.builder().season(season).ticketType(TicketType.NORMAL).price(price).build();
         ReflectionTestUtils.setField(info, "id", id);
         return info;
     }
 
     private Discount buildDiscount(DiscountType type, String value) {
-        return Discount.builder()
-                .performance(performance).season(season)
+        return Discount.builder().season(season)
                 .discountName("할인").discountType(type).discountValue(value)
                 .build();
     }

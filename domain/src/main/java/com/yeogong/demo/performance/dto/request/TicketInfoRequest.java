@@ -1,6 +1,5 @@
 package com.yeogong.demo.performance.dto.request;
 
-import com.yeogong.demo.ticket.TicketType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -20,7 +19,7 @@ public class TicketInfoRequest {
 
     @NotNull
     @Schema(description = "티켓 타입")
-    private TicketType ticketType;
+    private String ticketType;
 
     @NotNull
     @PositiveOrZero
@@ -34,7 +33,7 @@ public class TicketInfoRequest {
      */
     public static void assertNoDuplicateType(List<TicketInfoRequest> ticketInfos) {
         if (ticketInfos == null) return;
-        Set<TicketType> seen = new HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (TicketInfoRequest info : ticketInfos) {
             if (info.getTicketType() != null && !seen.add(info.getTicketType())) {
                 throw new IllegalArgumentException("티켓 타입은 공연당 하나씩만 등록할 수 있습니다. 중복 타입: " + info.getTicketType());

@@ -28,7 +28,7 @@ RUN_ALL_PATTERNS = [
     r"^gradle/",
     r"^gradle\.properties$",
     r"^common/src/main/",          # 예외·응답 형식·AOP 어노테이션 등 전 모듈이 쓰는 공통 코드
-    r"/src/main/resources/(?!db/changelog/)",  # 설정 yaml, 메일 템플릿
+    r"/src/main/resources/(?!db/changelog/|templates/)",  # 설정 yaml. 메일 템플릿은 영향 범위가 한정적이라 제외(바뀐 테스트가 있으면 규칙 2로 그대로 돈다)
     r"^\.github/workflows/test\.yml$",
     r"^\.github/scripts/select_tests\.py$",
 ]

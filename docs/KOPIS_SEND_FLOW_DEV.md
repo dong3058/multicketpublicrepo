@@ -41,8 +41,7 @@ kopisDailyJob
 │     → KopisTicketExtractItemProcessor.process(orderId)                    │
 │          → KopisTicketExtractionService.stage(orderId, targetDate)        │
 │               ├─ resolveEventTypes: paidAt/cancelAt 독립 OR 판정("1"/"2")  │
-│               └─ buildItems: originalCount 기준 1매씩 분할,                │
-│                    정가(unitPrice) 비례 배분(마지막 장이 반올림 잔액 흡수) │
+│               └─ buildItems: originalCount 기준 1매씩 분할, 금액 배분(아래 표)│
 │   청크 100건=트랜잭션 1개 — skip 없음, 실패 시 retry 3회(지수 백오프)·     │
 │   소진 시 Step 실패 → 재시작(NOT EXISTS 필터로 복구, 중복 INSERT 방지는   │
 │   추가로 (gubun,target_date,ticket_innb,event_type) 유니크 제약)          │
@@ -73,6 +72,14 @@ dailySumSendStep
        ├─ 0건 → 더미 1건 선삽입(ensureAtLeastDummy), 헤더 totCnt/fromCnt/toCnt = 0/0/0
        └─ ticketList와 동일한 청크 단위로 → KopisrestClient.sendDailySumList()
 ```
+
+| `buildItems`의 티켓 1장당 `amount` 배분(`hasPaidAmountPerLog`) | 조건 |
+|---|---|
+| 행(`TicketPurChaseLog`)별 배분 | 모든 행에 `discountAmount` 기록이 있고 그 합이 `order.getOriginalPaidAmount()`와 일치 — 행의 결제액(`resolvePaidAmount()`)을 그 행의 매수로 나누고 행의 마지막 장이 나머지를 흡수 |
+| 정가(unitPrice) 비례 배분 | 위 조건을 못 만족하는 과거 주문(행별 할인 기록 없음) — 주문 전체 결제액을 정가 비례로 내림 계산, 전체 마지막 장이 반올림 잔액 흡수 |
+| `dscntKndNm`(할인명) | 할인 적용(`discountPerTicket>0`)이면 그 행의 `appliedDiscountName`(없으면 "미적용"), 아니면 항상 "미적용" — `orders.applied_discount_name` 폐지로 주문 단위 폴백 없음(§TICKET_PURCHASE_FLOW_DEV.md §1-a) |
+
+어느 쪽이든 티켓 전체 금액 합계는 `order.getOriginalPaidAmount()`와 정확히 일치한다(취소결제금액=예매금액 운영정책).
 
 **응답코드 처리(`KopisrestClient`)**
 

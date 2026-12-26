@@ -124,7 +124,7 @@ class PerformanceUpdateServiceTest {
         assertThatThrownBy(() -> performanceUpdateService.update(PERFORMANCE_ID, request))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("티켓 예매가 시작된 시즌");
-        verify(seasonService, never()).applySeasonDiff(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(seasonService, never()).applySeasonDiff(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -184,7 +184,7 @@ class PerformanceUpdateServiceTest {
 
         performanceUpdateService.update(PERFORMANCE_ID, request);
 
-        verify(seasonService).applySeasonDiff(eq(perf), eq(first), eq(future), eq(200L), eq(dates), eq(infos),
+        verify(seasonService).applySeasonDiff(eq(first), eq(future), eq(200L), eq(dates), eq(infos),
                 isNull(), any(LocalDateTime.class));
         verify(seasonService, never()).createNextSeason(any(), any(), any(), any(), any(), any(), any(), any());
         verify(seasonService).syncPerformanceSummary(perf);
@@ -288,7 +288,7 @@ class PerformanceUpdateServiceTest {
 
         performanceUpdateService.update(PERFORMANCE_ID, buildMetaOnlyRequest(false));
 
-        verify(seasonService, never()).applySeasonDiff(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(seasonService, never()).applySeasonDiff(any(), any(), any(), any(), any(), any(), any());
         verify(seasonService, never()).createNextSeason(any(), any(), any(), any(), any(), any(), any(), any());
     }
 

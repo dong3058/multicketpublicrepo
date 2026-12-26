@@ -14,6 +14,8 @@ import com.yeogong.demo.security.dtos.OAuth2Response;
 import com.yeogong.demo.security.service.AppleIdentityTokenVerifier;
 import com.yeogong.demo.security.service.AppleTokenExchangeClient;
 import com.yeogong.demo.security.service.GoogleTokenExchangeClient;
+import com.yeogong.demo.security.service.KakaoAppTokenVerifier;
+import com.yeogong.demo.security.service.NaverTokenRefreshClient;
 import com.yeogong.demo.util.jwt.JwtUtility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,8 +24,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -34,12 +40,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 /**
  * {@link SocialAuthService#login}의 오케스트레이션을 검증한다 — provider 검증(외부 호출)을 먼저 끝낸 뒤
  * DB 구간을 {@link SocialLoginMemberService}에 위임하고, 그 결과로 JWT 발급·Redis 세션 캐싱을 하는지.
- * 카카오/네이버/구글은 userinfo 조회에 RestClient를 직접 생성해 단위 테스트로 막을 수 없으므로, 외부
- * 호출이 전부 주입된 빈(AppleTokenExchangeClient/AppleIdentityTokenVerifier)으로 이뤄지는 애플 경로로 검증한다.
+ * 전체 흐름은 외부 호출이 전부 주입된 빈(AppleTokenExchangeClient/AppleIdentityTokenVerifier)으로 이뤄지는
+ * 애플 경로로 검증하고, 카카오/네이버는 우리 앱 토큰인지 확인하는 단계만 검증한다.
  */
 @ExtendWith(MockitoExtension.class)
 class SocialAuthServiceTest {
@@ -51,6 +60,8 @@ class SocialAuthServiceTest {
     @Mock private AppleIdentityTokenVerifier appleIdentityTokenVerifier;
     @Mock private GoogleTokenExchangeClient googleTokenExchangeClient;
     @Mock private AppleTokenExchangeClient appleTokenExchangeClient;
+    @Mock private KakaoAppTokenVerifier kakaoAppTokenVerifier;
+    @Mock private NaverTokenRefreshClient naverTokenRefreshClient;
 
     private SocialAuthService socialAuthService;
 
@@ -61,7 +72,8 @@ class SocialAuthServiceTest {
     @BeforeEach
     void setUp() {
         socialAuthService = new SocialAuthService(socialLoginMemberService, jwtUtility, redisUserInfoService,
-                objectMapper, appleIdentityTokenVerifier, googleTokenExchangeClient, appleTokenExchangeClient);
+                objectMapper, appleIdentityTokenVerifier, googleTokenExchangeClient, appleTokenExchangeClient,
+                kakaoAppTokenVerifier, naverTokenRefreshClient);
     }
 
     @Test
@@ -111,6 +123,59 @@ class SocialAuthServiceTest {
 
         verifyNoInteractions(socialLoginMemberService, redisUserInfoService);
         verify(appleIdentityTokenVerifier, never()).verify(anyString());
+    }
+
+    @Test
+    @DisplayName("네이버 — 클라이언트가 준 access_token이 아니라 갱신해 받은 토큰으로 사용자를 조회하고, 갱신된 refresh_token을 저장 대상으로 넘긴다")
+    void resolveProviderTokens_naver_usesRefreshedTokenOnly() {
+        when(naverTokenRefreshClient.refresh("sdk-refresh")).thenReturn(
+                new NaverTokenRefreshClient.NaverTokenResponse("refreshed-access", "renewed-refresh"));
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://openapi.naver.com/v1/nid/me"))
+                .andExpect(header("Authorization", "Bearer refreshed-access"))
+                .andRespond(withSuccess("{\"response\":{\"id\":\"naver-id\"}}", MediaType.APPLICATION_JSON));
+        RestClient restClient = builder.build();
+
+        try (MockedStatic<RestClient> mocked = mockStatic(RestClient.class)) {
+            mocked.when(() -> RestClient.create()).thenReturn(restClient);
+
+            SocialAuthService.ResolvedProviderTokens tokens =
+                    socialAuthService.resolveProviderTokens(LoginType.NAVER, "client-access", "sdk-refresh");
+
+            assertThat(tokens.refreshTokenToStore()).isEqualTo("renewed-refresh");
+            assertThat(tokens.attributes()).containsKey("response");
+        }
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("네이버 — 토큰 갱신이 거부되면 DB 구간을 호출하지 않는다")
+    void login_naverRefreshRejected_doesNotTouchDb() {
+        when(naverTokenRefreshClient.refresh("other-app-refresh"))
+                .thenThrow(new NonMemberException("네이버 토큰 검증에 실패했습니다"));
+
+        assertThatThrownBy(() -> socialAuthService.login(
+                new SocialLoginRequest(LoginType.NAVER, "client-access", "other-app-refresh")))
+                .isInstanceOf(NonMemberException.class);
+
+        verifyNoInteractions(socialLoginMemberService, redisUserInfoService);
+    }
+
+    @Test
+    @DisplayName("카카오 — 우리 앱 토큰이 아니면 사용자 정보 조회와 DB 구간까지 가지 않는다")
+    void login_kakaoOtherAppToken_doesNotFetchUserOrTouchDb() {
+        doThrow(new NonMemberException("카카오 토큰 검증에 실패했습니다"))
+                .when(kakaoAppTokenVerifier).verify("other-app-access");
+
+        try (MockedStatic<RestClient> mocked = mockStatic(RestClient.class)) {
+            assertThatThrownBy(() -> socialAuthService.login(
+                    new SocialLoginRequest(LoginType.KAKAO, "other-app-access", null)))
+                    .isInstanceOf(NonMemberException.class);
+            mocked.verifyNoInteractions();
+        }
+
+        verifyNoInteractions(socialLoginMemberService, redisUserInfoService);
     }
 
     private void stubAppleProvider(String email) {

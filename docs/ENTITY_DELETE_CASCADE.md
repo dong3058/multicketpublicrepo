@@ -129,7 +129,8 @@ softDeleteDependents(id)   ← 아래 6개 테이블 soft-delete
 
 | 자식 엔티티 | FK | 처리 | 상태 |
 |---|---|---|---|
-| `PerformanceSeason`/`TicketDate`/`TicketInfo`/`Discount` | `performance_id` | `softDeleteAllByPerformanceId()` | ✅ |
+| `PerformanceSeason` | `performance_id` | `softDeleteAllByPerformanceId()` | ✅ |
+| `TicketDate`/`TicketInfo`/`Discount` | `season_id`(공연은 시즌을 거쳐 참조, `performance_id` 비정규화 컬럼 없음 — changelog 127) | `softDeleteAllByPerformanceId()`(시즌 id 서브쿼리로 대상 선별) | ✅ |
 | `Favorite`/`Block` | 폴리모픽(`ref_id`)/`performance_id` | `softDeleteAllByPerformanceId()` | ✅ |
 | `CrewInfo` | `performance_id`, `cascade=ALL, orphanRemoval=true` | S3 이미지 삭제 후 `clearCrewInfos()` | ✅ |
 | `GenreAssociation`(공연 장르) | `performance_id`, `cascade=ALL, orphanRemoval=true` | `clearGenreAssociations()` | ✅ |
@@ -172,5 +173,6 @@ softDeleteDependents(id)   ← 아래 6개 테이블 soft-delete
 | `db/changelog/changes/022-add-deleted-flag-for-performance-dependents.sql` | 공연 하위 테이블 `deleted` 컬럼 추가 |
 | `db/changelog/changes/089-drop-member-fk-for-withdrawal.sql` | 보존 테이블·관리자 참조의 member FK 제거 |
 | `db/changelog/changes/090-purge-legacy-deleted-members.sql` | 하드 삭제 전환 이전 DELETED 잔존 회원 일괄 정리 |
+| `db/changelog/changes/129-drop-ticket-tables-performance-id.sql` | `ticket_date`/`ticket_info`/`discount`의 `performance_id` 컬럼 삭제 — `softDeleteAllByPerformanceId()`는 시즌 id 서브쿼리로 대체 |
 | `docs/PLAN_OAUTH_REFRESH_TOKEN_UNLINK.md`, `docs/LOGIN_FLOW_DEV.md` | OAuth unlink 설계 배경 |
 | `docs/MEMBER_LINKED_TABLES.md` | member FK 테이블 전체 목록 |

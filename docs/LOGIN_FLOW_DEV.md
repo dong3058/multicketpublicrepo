@@ -141,8 +141,9 @@ resolveMember(response)
   [1차] memberPort.findByLoginTypeAndProviderId(provider, providerId)
   [2차, 1차 미발견 시만] memberPort.findByEmail(email)
   ┌───────────────────────────────────────────────────────────────┐
-  │ 존재 → member.assertSocialLoginAllowed()                       │
-  │          LOCAL 계정 → NonMemberException / isDeleted() → NonMemberException │
+  │ 존재 → member.assertSocialLoginAllowed(response.getProvider()) │
+  │          LOCAL 계정 / 가입 당시와 다른 제공자 → NonMemberException │
+  │          isDeleted() → NonMemberException                      │
   │        isFrozen() → sendFrozenAuthCode + MailAuthError(FROZEN) │
   │        그 외 → whenExistMember(member)                         │
   │ 미존재 → whenNotExistMember(response)                          │
@@ -164,7 +165,7 @@ CustomOAuth2LoginSuccessHandler.onAuthenticationSuccess
   그 외 → 400 + ApiResponseUtil.FailApiResponse(message)
 ```
 
-> **BANNED 처리 공백**: `CustomUserDetailService`(§2)는 BANNED를 명시적으로 막지만, `assertSocialLoginAllowed()`는 LOCAL/탈퇴만 검사하고 BANNED는 걸러내지 않는다 — BANNED 계정도 OAuth2 로그인·토큰 발급 자체는 성공하고, 이후 §5 `JwtAuthFilter`가 403으로 막는다(§9).
+> **BANNED 처리 공백**: `CustomUserDetailService`(§2)는 BANNED를 명시적으로 막지만, `assertSocialLoginAllowed(provider)`는 LOCAL/제공자 불일치/탈퇴만 검사하고 BANNED는 걸러내지 않는다 — BANNED 계정도 OAuth2 로그인·토큰 발급 자체는 성공하고, 이후 §5 `JwtAuthFilter`가 403으로 막는다(§9).
 
 ### 3-1. 회원 조회 우선순위
 
@@ -196,6 +197,7 @@ authentication → OAuth2AuthenticationToken 캐스팅
         ▼
 oAuth2AuthorizedClientService.loadAuthorizedClient(registrationId, principalName)
   ← Spring Boot 기본 in-memory 구현(principal name 기준), STATELESS 세션과 충돌 없음
+  principalName = CustomOAuth2User.getName() = 회원 id(이전엔 고정 문자열이라 동시 로그인한 다른 회원의 토큰과 키가 겹쳤음)
         │
         ▼
 authorizedClient.getRefreshToken() == null?
@@ -215,12 +217,14 @@ google/kakao/naver/apple 4개 provider가 이 핸들러 하나를 공유한다. 
 
 앱/프론트가 provider SDK로 직접 로그인해 이미 provider 토큰을 가진 경우의 REST API. §3과 별개 진입점, 필터가 아니라 컨트롤러가 처리.
 
-| provider | 앱이 보내는 `providerToken` | 서버 처리 |
-|---|---|---|
-| KAKAO | access_token(+선택적 refresh_token) | 그대로 사용(교환 없음) |
-| NAVER | access_token(+선택적 refresh_token) | 그대로 사용 |
-| GOOGLE | `serverAuthCode`(1회용, `requestServerAuthCode` 별도 발급) | `GoogleTokenExchangeClient`가 `/token` 교환 → refresh_token 획득 |
-| APPLE | `authorizationCode`(1회용, 5분 만료) | `AppleTokenExchangeClient`가 `/auth/token` 교환 → refresh_token 획득, 실패 시 재시도 없음(코드 1회성) |
+| provider | 앱이 보내는 `providerToken` | `providerRefreshToken` | 서버 처리 |
+|---|---|---|---|
+| KAKAO | access_token | 선택 | `KakaoAppTokenVerifier.verify` — `/v1/user/access_token_info`의 `app_id`가 `kakao.app-id`(`KAKAO_APP_ID`)와 다르면 404, 그 외엔 그대로 사용(교환 없음) |
+| NAVER | access_token(검증엔 쓰지 않음) | **필수**, 없으면 400 | `NaverTokenRefreshClient.refresh`로 재발급받은 access_token/refresh_token만 사용 — 네이버는 발급 앱 식별 API가 없어 refresh 성공 여부로만 우리 앱 토큰인지 확인(실패 시 404) |
+| GOOGLE | `serverAuthCode`(1회용, `requestServerAuthCode` 별도 발급) | — | `GoogleTokenExchangeClient`가 `/token` 교환 → refresh_token 획득 |
+| APPLE | `authorizationCode`(1회용, 5분 만료) | — | `AppleTokenExchangeClient`가 `/auth/token` 교환 → refresh_token 획득, 실패 시 재시도 없음(코드 1회성) |
+
+> **호환성(breaking)**: NAVER는 `providerRefreshToken`이 선택값 → 필수값으로 바뀜 — 생략하면 400.
 
 ```
 POST /api/v1/member/oauth2/login   { provider, providerToken, providerRefreshToken? }
@@ -234,7 +238,9 @@ SocialAuthService.login(request)   [트랜잭션 없음 — provider 네트워�
         │
         ▼
 resolveProviderTokens(provider, providerToken, providerRefreshToken)
-  KAKAO/NAVER → fetch*Attributes(providerToken)
+  KAKAO  → kakaoAppTokenVerifier.verify(providerToken) 실패 시 404 → fetchKakaoAttributes(providerToken)
+  NAVER  → providerRefreshToken 없으면 400 → naverTokenRefreshClient.refresh(providerRefreshToken) 실패 시 404
+             → fetchNaverAttributes(갱신된 access_token), refreshTokenToStore = 갱신 응답의 refresh_token
   GOOGLE → googleTokenExchangeClient.exchange() → fetchGoogleAttributes(교환된 access_token)
   APPLE  → appleTokenExchangeClient.exchange() → appleIdentityTokenVerifier.verify(id_token)
   실패(구글/애플 교환) → SocialTokenExchangeException(§4-1)
@@ -246,7 +252,7 @@ profile.getEmail() == null → NonMemberException
         ▼
 ┌─ SocialLoginMemberService.resolveAndRecordLogin(profile, refreshTokenToStore)  [@Transactional] ──┐
 │ resolveMember(profile) — §3-1과 동일한 1차/2차 조회                                                │
-│   존재 → member.assertSocialLoginAllowed() + isFrozen() 분기(§3과 동일)                            │
+│   존재 → member.assertSocialLoginAllowed(provider) + isFrozen() 분기(§3과 동일)                    │
 │   미존재 → createMember(profile) — memberType(AUDIENCE), memberStatus(COMPLETE)                    │
 │ member.updateLastLoginAt()                                                                         │
 │ member.updateProviderRefreshToken(refreshTokenToStore)  ← §3-3과 동일 조건부 갱신                   │
@@ -274,6 +280,8 @@ deviceType == WEB → 헤더 Authorization + Set-Cookie refresh_token, 200 { acc
 - `SocialAuthService` — provider 토큰 검증·교환, JWT 발급·세션 캐싱(트랜잭션 없음)
 - `SocialLoginMemberService` — 회원 식별/생성/복구 + 로그인 기록(트랜잭션)
 - `GoogleTokenExchangeClient`/`AppleTokenExchangeClient` — 1회용 코드 → 토큰 교환
+- `KakaoAppTokenVerifier` — 카카오 access_token의 발급 앱(`app_id`) 확인
+- `NaverTokenRefreshClient` — 네이버 refresh_token 갱신으로 access_token이 우리 앱 발급인지 확인
 
 ## 5. 매 요청 JWT 인증 (`JwtAuthFilter`)
 
@@ -663,6 +671,8 @@ OAuth2 리다이렉트 흐름(§3)의 `OAuth2AuthorizationRequestRedirectFilter`
 | `app/.../security/handler/CustomOAuth2LoginFailer.java` | OAuth2 실패 처리 |
 | `app/.../member/controller/SocialAuthController.java` | 클라이언트 SDK 토큰 로그인 진입점(§4) |
 | `infra/.../member/service/SocialAuthService.java` | provider 토큰 검증/교환(§4) |
+| `infra/.../security/service/KakaoAppTokenVerifier.java` | 카카오 access_token 발급 앱 검증(§4) |
+| `infra/.../security/service/NaverTokenRefreshClient.java` | 네이버 refresh_token 갱신으로 access_token 재확인(§4) |
 | `domain/.../member/service/SocialLoginMemberService.java` | SDK 로그인 DB 구간(§4) |
 | `infra/.../security/service/GoogleTokenExchangeClient.java`, `AppleTokenExchangeClient.java` | 1회용 코드 → 토큰 교환(§4) |
 | `domain/.../security/dtos/GoogleResponse.java` 등 `*Response.java` | provider 응답 어댑터 |

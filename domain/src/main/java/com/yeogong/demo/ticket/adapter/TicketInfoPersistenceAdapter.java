@@ -1,7 +1,6 @@
 package com.yeogong.demo.ticket.adapter;
 
 import com.yeogong.demo.performance.dto.request.TicketInfoRequest;
-import com.yeogong.demo.ticket.TicketType;
 import com.yeogong.demo.ticket.entity.TicketInfo;
 import com.yeogong.demo.ticket.port.TicketInfoPort;
 import com.yeogong.demo.ticket.repository.TicketInfoJdbcRepository;
@@ -26,12 +25,12 @@ public class TicketInfoPersistenceAdapter implements TicketInfoPort {
 
     @Override
     public List<TicketInfo> findByPerformanceId(Long performanceId) {
-        return ticketInfoRepository.findByPerformanceId(performanceId);
+        return ticketInfoRepository.findBySeason_PerformanceId(performanceId);
     }
 
     @Override
     public List<TicketInfo> findByPerformanceIdAndDeletedFalse(Long performanceId) {
-        return ticketInfoRepository.findByPerformanceIdAndDeletedFalse(performanceId);
+        return ticketInfoRepository.findBySeason_PerformanceIdAndDeletedFalse(performanceId);
     }
 
     @Override
@@ -40,7 +39,7 @@ public class TicketInfoPersistenceAdapter implements TicketInfoPort {
     }
 
     @Override
-    public Optional<TicketInfo> findByTicketDateIdAndTicketType(Long ticketDateId, TicketType ticketType) {
+    public Optional<TicketInfo> findByTicketDateIdAndTicketType(Long ticketDateId, String ticketType) {
         return ticketInfoRepository.findByTicketDateIdAndTicketType(ticketDateId, ticketType);
     }
 
@@ -65,7 +64,7 @@ public class TicketInfoPersistenceAdapter implements TicketInfoPort {
     }
 
     @Override
-    public void bulkInsert(Long performanceId, Long seasonId, List<TicketInfoRequest> ticketInfos) {
-        ticketInfoJdbcRepository.bulkInsert(performanceId, seasonId, ticketInfos);
+    public void bulkInsert(Long seasonId, List<TicketInfoRequest> ticketInfos) {
+        ticketInfoJdbcRepository.bulkInsert(seasonId, ticketInfos);
     }
 }

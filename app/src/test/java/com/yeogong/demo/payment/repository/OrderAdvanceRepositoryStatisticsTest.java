@@ -117,7 +117,7 @@ class OrderAdvanceRepositoryStatisticsTest {
 
         @Test
         @DisplayName("회차 정원(capacity)은 회차가 속한 시즌의 좌석 수를 그대로 반환한다")
-        void returnsPerformanceTicketAmountAsCapacity() {
+        void returnsSeasonAmountAsCapacity() {
             Performance performance = persistPerformance("공연C");
             persistTicketDate(performance, LocalDateTime.now().plusDays(3), 20L);
             seasonOf(performance).updateAmount(100L);
@@ -236,13 +236,11 @@ class OrderAdvanceRepositoryStatisticsTest {
                 .startDate(performance.getStart_date())
                 .endDate(performance.getEnd_date())
                 .ticketOpenDate(performance.getTicketOpenDate())
-                .amount(performance.getTicketAmount())
                 .build()));
     }
 
     private TicketDate persistTicketDate(Performance performance, LocalDateTime enableDate, Long amountLeft) {
         return em.persist(TicketDate.builder()
-                .performance(performance)
                 .season(seasonOf(performance))
                 .enableDate(enableDate)
                 .amountLeft(amountLeft)

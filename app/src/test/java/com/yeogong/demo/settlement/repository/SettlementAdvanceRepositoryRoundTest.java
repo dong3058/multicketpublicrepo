@@ -121,7 +121,6 @@ class SettlementAdvanceRepositoryRoundTest {
                 .member(creator)
                 .isOpenRun(false)
                 .build();
-        perf.updateTicketAmount(100L);
         return em.persist(perf);
     }
 }

@@ -183,6 +183,10 @@ forEachReservationChunkByTicketDate / forEachReservationChunkByPerformance   (ch
   ── IN(...) 1,000개 방식은 플래너가 해시조인을 골라 로그 테이블 전체를 훑어 느렸음(옛 방식 제거)
         │
         ▼ (묶음마다)
+toReservationDtos(rows, condition)
+  └─▶ findDiscountSummaries(condition.and(order_id BETWEEN 첫 행 ~ 끝 행))   ── 묶음 범위로만 좁혀 재조회(IN 1,000개 느림, §위와 같은 이유)
+        ticket_pur_chase_log를 order_id로 묶어 AppliedDiscountNames.joinWithCount
+        ▼
 ReservationCsvWriter.writeRows(writer, chunk, nextNo) → OutputStream에 바로 flush(byte[] 전체 적재 없음)
 ```
 
@@ -203,10 +207,12 @@ ReservationCsvWriter.writeRows(writer, chunk, nextNo) → OutputStream에 바로
 | 13 | 수수료율 | `feeRate`(예: `6.5%`) |
 | 14 | 수수료 | `platformFee` |
 | 15 | 최종정산금액 | `paidAmount − platformFee` |
+| 16 | 할인명 | `AppliedDiscountNames.joinWithCount` — "할인명+매수"를 `" / "`로 이어붙임(예: `국가유공자2 / 학생1`), 할인 없으면 공란 |
 
 **관련 컴포넌트**
 - `CreatorService.exportReservationsCsv`(2개 오버로드) — 스트리밍 반출 진입점, 힙 사용량이 청크 크기(1,000)에 고정
 - `OrderAdvanceRepositoryImpl.forEachReservationChunk*` — 주문 id 키셋 커서로 묶음 단위 조회
+- `OrderAdvanceRepositoryImpl.findDiscountSummaries` — 주문 id별 할인 요약 맵 조립, 취소 주문도 `originalCount`로 매수를 센다
 - `ReservationCsvWriter` — 헤더 1회 + 행 묶음을 `Writer`에 직접 flush
 
 ---
@@ -227,6 +233,9 @@ OrderAdvanceRepositoryImpl.getReservationRows(performanceId, ticketDateId, curso
     [AND ticket_date_id=?]                 ── ticketDateId 주어졌을 때만
     [AND ticket_received=? AND status=SUCCESS]  ── ticketReceived 주어졌을 때만(수령 여부는 SUCCESS에만 의미)
   ORDER BY order_id ASC LIMIT 11                ── 11번째 존재 여부로 hasNext
+        │
+        ▼ (페이지 확정 뒤)
+findDiscountSummaries(order_id IN 페이지의 주문 id들) → CreatorReservationRowDto.assignDiscountSummary(...)
 
 
 GET /creator/reservations/{performanceId}/list/{cursorId}?ticketReceived=
@@ -257,7 +266,7 @@ BulkTicketReceivedResponse(succeededOrderIds, failed)
 ```
 
 **관련 컴포넌트**
-- `OrderAdvanceRepositoryImpl.getReservationRows` — `ticketDateId` null 여부로 조건만 좁히는 단일 쿼리, limit 11로 `hasNext` 판별
+- `OrderAdvanceRepositoryImpl.getReservationRows` — `ticketDateId` null 여부로 조건만 좁히는 단일 쿼리, limit 11로 `hasNext` 판별, 확정된 페이지에만 `findDiscountSummaries`로 `discountSummary` 채움(§5와 조립 규칙 동일)
 - `CreatorService.markTicketReceivedBulk` — 단건 API 없이 일괄 처리, 원자적 롤백 대신 항목별 성공/실패 반환
 - `Order.markTicketReceived` — SUCCESS·실공연 당일·최초 1회 방어로직을 갖는 상태 변경 메서드
 
@@ -316,6 +325,7 @@ assignGenresToReservationHistoryRows(page)   ── 페이지의 performanceId�
 | `creator/dto/ReservationOrderAggDto.java`, `ReservationSummaryDto.java`, `ReservationSessionSummaryDto.java` | §4 응답 DTO(수수료 계산 포함) |
 | `creator/dto/CreatorReservationDto.java`, `creator/service/ReservationCsvWriter.java` | §5 CSV 행 DTO·직렬화 |
 | `creator/dto/CreatorReservationRowDto.java`, `CreatorReservationListResponse.java` | §6 리스트 응답 |
+| `ticket/policy/AppliedDiscountNames.java`(domain) | §5·§6 `discountSummary`(할인명+매수) 조립 — 전체 설명은 [`TICKET_PURCHASE_FLOW_DEV.md`](TICKET_PURCHASE_FLOW_DEV.md) §1-a |
 | `creator/dto/BulkTicketReceivedRequest.java`, `BulkTicketReceivedResponse.java` | §6 일괄 티켓 수령 요청/응답 |
 | `creator/dto/CreatorReservationHistoryRowDto.java`, `CreatorReservationHistoryResponse.java`, `creator/ReservationHistorySortOption.java` | §7 전체 예매자 통합 목록 응답 |
 | `payment/entity/Order.java` | `getOriginalPaidAmount`/`calculateRefundAmount`/`markTicketReceived` |

@@ -43,17 +43,21 @@ public class CreatorReservationRowDto {
     private final Long ticketCount;
 
     @Schema(description = "티켓 유형 — 현재 '일반'으로 고정")
-    private final TicketType ticketType = TicketType.NORMAL;
+    private final String ticketType = TicketType.NORMAL;
 
-    @Schema(description = "할인 유형 — 할인 미적용이면 null")
+    @Schema(description = "할인 유형 — 할인 미적용이거나 티켓마다 다른 할인이 섞인 주문이면 null(할인 금액은 discountAmount)")
     private final DiscountType discountType;
 
-    @Schema(description = "할인 값 — 할인 미적용이면 null")
+    @Schema(description = "할인 값 — discountType이 null이면 같이 null")
     private final String discountValue;
 
     @Schema(description = "할인 금액 — 주문 생성 시점에 실제 계산돼 저장된 값. 이 필드가 생기기 전(과거)에 " +
             "생성된 주문은 값이 없어 0으로 내려간다")
     private final Long discountAmount;
+
+    @Schema(description = "적용된 할인별 수량 — 할인명 뒤에 매수를 붙이고 여러 개면 \" / \"로 구분한다. " +
+            "취소 주문도 예매 시점 매수로 센다. 할인이 없으면 null", example = "국가유공자2 / 학생1", nullable = true)
+    private String discountSummary;
 
     @Schema(description = "예매 상태 (SUCCESS/CANCEL 등)")
     private final TicketOrderStatus ticketOrderStatus;
@@ -98,6 +102,11 @@ public class CreatorReservationRowDto {
         this(orderId, performanceId, performanceTitle, venueName, enableDate, reserverName, reserverPhone, ticketCount, discountType, discountValue, discountAmount, ticketOrderStatus, ticketReceived);
         this.seasonId = seasonId;
         this.seasonNo = seasonNo;
+    }
+
+    /** 할인은 주문 하나에 여러 개일 수 있어, 주문당 한 행인 메인 조회와 따로 읽어 채운다. */
+    public void assignDiscountSummary(String discountSummary) {
+        this.discountSummary = discountSummary;
     }
 
     private static String maskPhone(String phone) {

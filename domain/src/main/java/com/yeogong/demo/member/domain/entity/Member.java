@@ -207,14 +207,18 @@ public class Member extends BaseTime {
     }
 
     /**
-     * 소셜 로그인으로 이 계정에 들어올 수 있는지 — 이메일/비밀번호 가입 계정은 거부하고, 탈퇴(DELETED) 회원은
+     * 소셜 로그인으로 이 계정에 들어올 수 있는지 — 이메일/비밀번호 가입 계정과 다른 제공자로 가입한 계정은
+     * 거부한다(이메일이 같다는 것만으로는 같은 사람이라고 볼 수 없다). 탈퇴(DELETED) 회원은
      * MQ 후처리가 row를 하드 삭제하기 전 잠깐 남아 있는 상태라 삭제가 끝나 같은 provider 계정으로 다시
      * 가입할 수 있을 때까지 거부한다. 동결 계정은 해제 메일 발송이라는 부수효과가 필요해 호출부가
      * {@link #isFrozen}으로 따로 처리한다.
      */
-    public void assertSocialLoginAllowed() {
+    public void assertSocialLoginAllowed(LoginType provider) {
         if (this.loginType == LoginType.LOCAL) {
             throw new NonMemberException("oauth2가 지원되지 않는 회원입니다");
+        }
+        if (this.loginType != provider) {
+            throw new NonMemberException("다른 소셜 로그인으로 가입된 이메일입니다");
         }
         if (isDeleted()) {
             throw new NonMemberException("탈퇴 처리 중인 계정입니다. 잠시 후 다시 시도해주세요");

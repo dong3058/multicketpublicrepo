@@ -53,7 +53,8 @@ public class SocialAuthController {
 
                     | provider | providerToken에 담는 값 |
                     |---|---|
-                    | KAKAO / NAVER | SDK가 발급한 access_token 그대로 |
+                    | KAKAO | SDK가 발급한 access_token 그대로 |
+                    | NAVER | SDK가 발급한 access_token 그대로 + `providerRefreshToken`에 refresh_token **필수** |
                     | GOOGLE | Android SDK `requestServerAuthCode(SERVER_CLIENT_ID, true)`로 **별도 발급받은** serverAuthCode (accessToken이 아님) |
                     | APPLE | 네이티브 SDK가 발급한 1회용 authorizationCode (identityToken이 아님) |
 
@@ -69,11 +70,12 @@ public class SocialAuthController {
                     content = @Content(schema = @Schema(implementation = SocialLoginResponse.class))),
             @ApiResponse(responseCode = "400", description = "구글/애플 인증 코드 교환 실패 — provider가 4xx로 거부함" +
                     "(코드가 이미 만료·재사용됐거나 잘못된 코드 등 우리 요청 자체의 문제). data에 provider가 내려준 " +
-                    "원본 error 코드(예: invalid_grant)가 실린다 — `SocialTokenExchangeException`(task.md 4-2)"),
+                    "원본 error 코드(예: invalid_grant)가 실린다 — `SocialTokenExchangeException`(task.md 4-2). " +
+                    "네이버 로그인에 providerRefreshToken이 없는 경우도 400"),
             @ApiResponse(responseCode = "401", description = "동결(FROZEN) 계정 — 로그인 또는 비밀번호 재설정 실패로 동결된 계정입니다. " +
                     "인증 메일이 자동 발송되며 POST /mail/unFrozen으로 해제합니다(소셜 로그인 응답에는 코드 필드가 없고 메시지로만 구분)."),
-            @ApiResponse(responseCode = "404", description = "provider 토큰(카카오/네이버/구글 userinfo) 검증 실패, " +
-                    "provider가 이메일을 안 줌, 이미 다른 로그인 방식(LOCAL 등)으로 가입된 이메일 등 — `NonMemberException`"),
+            @ApiResponse(responseCode = "404", description = "provider 토큰(카카오/네이버/구글 userinfo) 검증 실패(다른 앱에 발급된 토큰 포함), " +
+                    "provider가 이메일을 안 줌, 이미 다른 로그인 방식(LOCAL, 다른 소셜 제공자)으로 가입된 이메일 등 — `NonMemberException`"),
             @ApiResponse(responseCode = "502", description = "구글/애플 인증 코드 교환 실패 — provider가 5xx를 주거나 " +
                     "응답 자체를 읽을 수 없음(provider 쪽 문제). data에 provider가 내려준 원본 error 코드가 있으면 " +
                     "실린다 — `SocialTokenExchangeException`(task.md 4-2)")

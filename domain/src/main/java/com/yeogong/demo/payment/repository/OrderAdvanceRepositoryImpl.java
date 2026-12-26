@@ -45,9 +45,11 @@ import com.yeogong.demo.performance.QPerformance;
 import com.yeogong.demo.performance.dto.Region;
 import com.yeogong.demo.settlement.dto.SettlementOrderAggDto;
 import com.yeogong.demo.performance.entity.QPerformanceSeason;
+import com.yeogong.demo.ticket.DiscountType;
 import com.yeogong.demo.ticket.entity.QTicketDate;
 import com.yeogong.demo.ticket.entity.QTicketPurChaseLog;
 import com.yeogong.demo.ticket.entity.TicketDate;
+import com.yeogong.demo.ticket.policy.AppliedDiscountNames;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -202,7 +204,6 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
                         order.ticketOrderStatus,
                         order.appliedDiscountType,
                         order.appliedDiscountValue,
-                        order.appliedDiscountName,
                         order.discountAmount.coalesce(0L),
                         // 실제 결제 확정액 — 단가×수량에 할인을 다시 계산하지 않고 주문에 저장된 금액을 그대로 쓴다
                         // (취소돼도 paidAmount+cancelAmount 합은 원래 결제액으로 보존된다, Order#getOriginalPaidAmount).
@@ -247,11 +248,17 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
                             order.orderId,
                             ticketPurChaseLog.unitPrice,
                             ticketPurChaseLog.ticketType,
-                            ticketPurChaseLog.originalCount
+                            ticketPurChaseLog.originalCount,
+                            ticketPurChaseLog.appliedDiscountType,
+                            ticketPurChaseLog.appliedDiscountValue,
+                            ticketPurChaseLog.appliedDiscountName,
+                            ticketPurChaseLog.discountAmount
                     ))
                     .from(ticketPurChaseLog)
                     .join(order).on(ticketPurChaseLog.order.eq(order))
                     .where(order.orderId.in(ids))
+                    // 주문 단위 할인명을 이 순서대로 이어 붙인다 — 구매 요청에 담긴 순서(로그 id)로 고정한다.
+                    .orderBy(ticketPurChaseLog.id.asc())
                     .fetch();
 
             Map<Long, OrderListDto> orderMap = page.stream()
@@ -282,7 +289,6 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
                         order.ticketOrderStatus,
                         order.appliedDiscountType,
                         order.appliedDiscountValue,
-                        order.appliedDiscountName,
                         order.discountAmount.coalesce(0L),
                         // 실제 결제 확정액 — 단가×수량에 할인을 다시 계산하지 않고 주문에 저장된 금액을 그대로 쓴다
                         // (취소돼도 paidAmount+cancelAmount 합은 원래 결제액으로 보존된다, Order#getOriginalPaidAmount).
@@ -315,11 +321,16 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
                         order.orderId,
                         ticketPurChaseLog.unitPrice,
                         ticketPurChaseLog.ticketType,
-                        ticketPurChaseLog.originalCount
+                        ticketPurChaseLog.originalCount,
+                        ticketPurChaseLog.appliedDiscountType,
+                        ticketPurChaseLog.appliedDiscountValue,
+                        ticketPurChaseLog.appliedDiscountName,
+                        ticketPurChaseLog.discountAmount
                 ))
                 .from(ticketPurChaseLog)
                 .join(order).on(ticketPurChaseLog.order.eq(order))
                 .where(order.orderId.eq(dto.getOrderId()))
+                .orderBy(ticketPurChaseLog.id.asc())
                 .fetch();
 
         ticketInfoDtos.forEach(dto::addTicketInfo);
@@ -494,7 +505,7 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
             if (rows.isEmpty()) {
                 return;
             }
-            sink.accept(rows.stream().map(this::toReservationDto).toList());
+            sink.accept(toReservationDtos(rows, condition));
             if (rows.size() < chunkSize) {
                 return;
             }
@@ -503,7 +514,50 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
     }
 
     private List<CreatorReservationDto> fetchReservations(BooleanExpression condition) {
-        return reservationRows(condition, null).stream().map(this::toReservationDto).toList();
+        return toReservationDtos(reservationRows(condition, null), condition);
+    }
+
+    // 할인 조회도 IN 목록 대신 rows의 주문 id 범위로 좁힌다 — 이유는 forEachReservationChunk와 같다.
+    private List<CreatorReservationDto> toReservationDtos(List<Tuple> rows, BooleanExpression condition) {
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        Long firstOrderId = rows.get(0).get(0, Long.class);
+        Long lastOrderId = rows.get(rows.size() - 1).get(0, Long.class);
+        Map<Long, String> discountSummaries = findDiscountSummaries(
+                condition.and(ticketPurChaseLog.order.orderId.between(firstOrderId, lastOrderId)));
+        return rows.stream().map(row -> {
+            CreatorReservationDto dto = toReservationDto(row);
+            dto.assignDiscountSummary(discountSummaries.get(row.get(0, Long.class)));
+            return dto;
+        }).toList();
+    }
+
+    /**
+     * 주문 id별 "할인명+매수" 문자열. 할인이 없는 주문은 키가 없다. 취소하면 count가 0이 되므로 매수는
+     * originalCount로 세고, 할인 순서는 구매 요청에 담긴 순서(로그 id)를 따른다.
+     */
+    private Map<Long, String> findDiscountSummaries(BooleanExpression condition) {
+        QTicketPurChaseLog log = QTicketPurChaseLog.ticketPurChaseLog;
+        QOrder order = QOrder.order;
+        return queryFactory
+                .select(order.orderId, log.appliedDiscountType, log.appliedDiscountValue, log.appliedDiscountName,
+                        log.originalCount.coalesce(0L))
+                .from(log)
+                .join(log.order, order)
+                .where(condition, log.appliedDiscountName.isNotNull())
+                .orderBy(log.id.asc())
+                .fetch().stream()
+                .collect(Collectors.groupingBy(t -> t.get(0, Long.class), Collectors.collectingAndThen(
+                        Collectors.mapping(OrderAdvanceRepositoryImpl::toDiscountedTickets, Collectors.toList()),
+                        tickets -> AppliedDiscountNames.joinWithCount(tickets.stream()))));
+    }
+
+    private static AppliedDiscountNames.DiscountedTickets toDiscountedTickets(Tuple t) {
+        return new AppliedDiscountNames.DiscountedTickets(
+                new AppliedDiscountNames.AppliedDiscount(
+                        t.get(1, DiscountType.class), t.get(2, String.class), t.get(3, String.class)),
+                t.get(4, Long.class));
     }
 
     // reservationRows의 select 순서(0번이 주문 id, 키셋 커서용)를 그대로 따른다.
@@ -617,6 +671,12 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
 
         boolean hasNext = fetched.size() > 10;
         List<CreatorReservationRowDto> page = hasNext ? fetched.subList(0, 10) : fetched;
+
+        if (!page.isEmpty()) {
+            Map<Long, String> discountSummaries = findDiscountSummaries(
+                    order.orderId.in(page.stream().map(CreatorReservationRowDto::getOrderId).toList()));
+            page.forEach(row -> row.assignDiscountSummary(discountSummaries.get(row.getOrderId())));
+        }
 
         return new CreatorReservationListResponse(page, hasNext, ticketDateId, ticketReceived);
     }
@@ -746,13 +806,14 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
      */
     public List<SessionOccupancyDto> getSessionOccupancy(Long performanceId, Long seasonId) {
         QTicketDate td = QTicketDate.ticketDate;
+        QPerformanceSeason season = QPerformanceSeason.performanceSeason;
         QPerformance perf = new QPerformance("perf");
 
         return queryFactory
                 .select(Projections.constructor(SessionOccupancyDto.class,
                         td.id,
                         td.enableDate,
-                        td.season.amount,
+                        season.amount,
                         JPAExpressions
                                 .select(ticketPurChaseLog.count.sum().coalesce(0L))
                                 .from(ticketPurChaseLog)
@@ -760,7 +821,8 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
                                 .where(order.ticketDate.eq(td)
                                         .and(order.ticketOrderStatus.eq(TicketOrderStatus.SUCCESS)))))
                 .from(td)
-                .join(td.performance, perf)
+                .join(td.season, season)
+                .join(season.performance, perf)
                 .where(perf.id.eq(performanceId).and(perf.deleted.isFalse()), ticketDateInSeason(td, seasonId))
                 .orderBy(td.enableDate.asc())
                 .fetch();
@@ -788,6 +850,7 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
      */
     public List<AdminSessionOrderStatsDto> getSessionStatistics(Long performanceId, Long seasonId) {
         QTicketDate td = QTicketDate.ticketDate;
+        QPerformanceSeason season = QPerformanceSeason.performanceSeason;
         QPerformance perf = new QPerformance("perf");
         QOrder order = QOrder.order;
 
@@ -804,17 +867,18 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
                 .select(Projections.constructor(AdminSessionOrderStatsDto.class,
                         td.id,
                         td.enableDate,
-                        td.season.amount,
+                        season.amount,
                         reservationCountExpr,
                         cancelCountExpr,
                         order.paidAmount.sum()
                 ))
                 .from(td)
-                .join(td.performance, perf)
+                .join(td.season, season)
+                .join(season.performance, perf)
                 .leftJoin(order).on(order.ticketDate.eq(td)
                         .and(order.ticketOrderStatus.in(TicketOrderStatus.SUCCESS, TicketOrderStatus.CANCEL)))
                 .where(perf.id.eq(performanceId).and(perf.deleted.isFalse()), ticketDateInSeason(td, seasonId))
-                .groupBy(td.id, td.enableDate, td.season.amount)
+                .groupBy(td.id, td.enableDate, season.amount)
                 .orderBy(td.enableDate.asc())
                 .fetch();
     }
@@ -837,6 +901,7 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
      */
     public List<AdminSessionSeatStatsDto> getSessionSeatStatistics(Long performanceId, Long seasonId) {
         QTicketDate td = QTicketDate.ticketDate;
+        QPerformanceSeason season = QPerformanceSeason.performanceSeason;
         QPerformance perf = new QPerformance("perf");
         QOrder order = QOrder.order;
         QTicketPurChaseLog log = QTicketPurChaseLog.ticketPurChaseLog;
@@ -857,7 +922,8 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
                         currentReservationSeatsExpr
                 ))
                 .from(td)
-                .join(td.performance, perf)
+                .join(td.season, season)
+                .join(season.performance, perf)
                 .leftJoin(order).on(order.ticketDate.eq(td)
                         .and(order.ticketOrderStatus.in(TicketOrderStatus.PENDING, TicketOrderStatus.SUCCESS)))
                 .leftJoin(log).on(log.order.eq(order))
@@ -874,13 +940,15 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
     /** 단일 공연 예매율(%) — DB에서 전체 capacity/sold 합산 후 계산 */
     public double getOccupancyRate(Long performanceId, Long seasonId) {
         QTicketDate td = QTicketDate.ticketDate;
+        QPerformanceSeason season = QPerformanceSeason.performanceSeason;
         QPerformance perf = new QPerformance("perf");
 
         Tuple result = queryFactory
-                .select(td.season.amount.sum(),
-                        td.season.amount.subtract(td.amountLeft).sum())
+                .select(season.amount.sum(),
+                        season.amount.subtract(td.amountLeft).sum())
                 .from(td)
-                .join(td.performance, perf)
+                .join(td.season, season)
+                .join(season.performance, perf)
                 .where(perf.id.eq(performanceId).and(perf.deleted.isFalse()), ticketDateInSeason(td, seasonId))
                 .fetchOne();
 
@@ -928,13 +996,15 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
      */
     public double getAvgOccupancyRate(List<Long> performanceIds) {
         QTicketDate td = QTicketDate.ticketDate;
+        QPerformanceSeason season = QPerformanceSeason.performanceSeason;
         QPerformance perf = new QPerformance("perf");
 
         List<Tuple> perPerf = queryFactory
-                .select(td.season.amount.sum(),
-                        td.season.amount.subtract(td.amountLeft).sum())
+                .select(season.amount.sum(),
+                        season.amount.subtract(td.amountLeft).sum())
                 .from(td)
-                .join(td.performance, perf)
+                .join(td.season, season)
+                .join(season.performance, perf)
                 .where(perf.id.in(performanceIds).and(perf.deleted.isFalse()))
                 .groupBy(perf.id)
                 .fetch();
@@ -956,13 +1026,15 @@ public class OrderAdvanceRepositoryImpl implements OrderAdvanceRepository {
     public double getAvgOccupancyRateBySeasons(List<Long> seasonIds) {
         if (seasonIds.isEmpty()) return 0.0;
         QTicketDate td = QTicketDate.ticketDate;
+        QPerformanceSeason season = QPerformanceSeason.performanceSeason;
         QPerformance perf = new QPerformance("perf");
 
         List<Tuple> perSeason = queryFactory
-                .select(td.season.amount.sum(),
-                        td.season.amount.subtract(td.amountLeft).sum())
+                .select(season.amount.sum(),
+                        season.amount.subtract(td.amountLeft).sum())
                 .from(td)
-                .join(td.performance, perf)
+                .join(td.season, season)
+                .join(season.performance, perf)
                 .where(td.season.id.in(seasonIds).and(perf.deleted.isFalse()).and(td.deleted.isFalse()))
                 .groupBy(td.season.id)
                 .fetch();

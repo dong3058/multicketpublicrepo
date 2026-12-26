@@ -104,8 +104,9 @@ class SettlementRoundSelectionTest {
         @DisplayName("이미 정산된 회차(settled_at 있음)는 고르지 않는다")
         void settledRound_isExcluded() {
             Performance performance = persistPerformance(null);
-            TicketDate settled = persistRound(performance, null, now.minusDays(3), false);
-            TicketDate unsettled = persistRound(performance, null, now.minusDays(3).plusHours(2), false);
+            PerformanceSeason season = persistSeason(performance, now.minusDays(10), now.plusDays(30));
+            TicketDate settled = persistRound(performance, season, now.minusDays(3), false);
+            TicketDate unsettled = persistRound(performance, season, now.minusDays(3).plusHours(2), false);
             em.flush();
             jdbcTemplate.update("UPDATE ticket_date SET settled_at = ? WHERE id = ?",
                     Timestamp.valueOf(now.minusDays(1)), settled.getId());
@@ -118,7 +119,8 @@ class SettlementRoundSelectionTest {
         @DisplayName("KOPIS 연동 공연의 회차는 고르지 않는다")
         void kopisRound_isExcluded() {
             Performance kopis = persistPerformance("KOPIS-" + UUID.randomUUID());
-            TicketDate round = persistRound(kopis, null, now.minusDays(2), false);
+            PerformanceSeason season = persistSeason(kopis, now.minusDays(10), now.plusDays(30));
+            TicketDate round = persistRound(kopis, season, now.minusDays(2), false);
             em.flush();
 
             assertThat(selectRounds(List.of(round.getId()))).isEmpty();
@@ -128,7 +130,8 @@ class SettlementRoundSelectionTest {
         @DisplayName("삭제된 회차라도 지났고 정산 전이면 고른다(이미 팔린 정산금은 지급해야 한다)")
         void deletedRound_isStillSelected() {
             Performance performance = persistPerformance(null);
-            TicketDate deleted = persistRound(performance, null, now.minusDays(2), true);
+            PerformanceSeason season = persistSeason(performance, now.minusDays(10), now.plusDays(30));
+            TicketDate deleted = persistRound(performance, season, now.minusDays(2), true);
             em.flush();
 
             assertThat(selectRounds(List.of(deleted.getId()))).containsExactly(deleted.getId());
@@ -138,7 +141,8 @@ class SettlementRoundSelectionTest {
         @DisplayName("회차 일시가 기준 시각과 같으면 고른다(enable_date <= 기준 시각)")
         void roundAtReferenceTime_isSelected() {
             Performance performance = persistPerformance(null);
-            TicketDate atNow = persistRound(performance, null, now, false);
+            PerformanceSeason season = persistSeason(performance, now.minusDays(10), now.plusDays(30));
+            TicketDate atNow = persistRound(performance, season, now, false);
             em.flush();
 
             assertThat(selectRounds(List.of(atNow.getId()))).containsExactly(atNow.getId());
@@ -174,7 +178,8 @@ class SettlementRoundSelectionTest {
         @DisplayName("표시한 회차는 다음 배치의 선택 조건에서 빠진다")
         void markedRound_isNoLongerSelected() {
             Performance performance = persistPerformance(null);
-            TicketDate round = persistRound(performance, null, now.minusDays(2), false);
+            PerformanceSeason season = persistSeason(performance, now.minusDays(10), now.plusDays(30));
+            TicketDate round = persistRound(performance, season, now.minusDays(2), false);
             em.flush();
 
             ticketDateRepository.markSettled(List.of(round.getId()), now);
@@ -211,7 +216,6 @@ class SettlementRoundSelectionTest {
                 .member(creator)
                 .isOpenRun(true)
                 .build();
-        perf.updateTicketAmount(100L);
         return em.persist(perf);
     }
 
@@ -229,7 +233,6 @@ class SettlementRoundSelectionTest {
     private TicketDate persistRound(Performance performance, PerformanceSeason season,
                                     LocalDateTime enableDate, boolean deleted) {
         TicketDate td = TicketDate.builder()
-                .performance(performance)
                 .season(season)
                 .enableDate(enableDate)
                 .amountLeft(100L)

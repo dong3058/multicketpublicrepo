@@ -80,8 +80,8 @@ public class SettlementBatchConfig {
             ticket_date.settled_at IS NULL
             AND ticket_date.enable_date <= %s
             AND EXISTS (
-                SELECT 1 FROM performance p
-                WHERE p.id = ticket_date.performance_id AND p.kopis_id IS NULL
+                SELECT 1 FROM performance_season s JOIN performance p ON p.id = s.performance_id
+                WHERE s.id = ticket_date.season_id AND p.kopis_id IS NULL
             )
             """;
 

@@ -1,28 +1,205 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" lang="ko">
 <head>
-    <meta charset="UTF-8">
-    <title>공연 예매 취소 안내</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>[멀티켓] [[${performanceTitle}]] 예매가 취소되었습니다</title>
 </head>
-<body>
-<div style="max-width:480px; margin:40px auto; font-family:sans-serif; border:1px solid #e0e0e0; border-radius:8px; padding:32px;">
-    <h2 style="color:#333;">공연 예매 취소 안내</h2>
-    <p style="color:#555;" th:text="${nickName} + '님, 예매가 취소되었습니다.'"></p>
-    <table style="width:100%; border-collapse:collapse; margin:20px 0;">
+<body style="margin:0;padding:0;background-color:#f6f7f9;font-family:'Pretendard',-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',system-ui,Roboto,'Helvetica Neue','Segoe UI',sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f6f7f9;padding:24px 0;">
+<tr>
+<td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="background-color:#ffffff;border-radius:12px;overflow:hidden;">
+
+  <!-- 헤더 (로고, 라이트 배경) -->
+  <tr>
+    <td style="background-color:#ffffff;padding:28px 32px;border-bottom:1px solid #eaecf0;">
+      <img th:if="${!#strings.isEmpty(logoUrl)}" th:src="${logoUrl}" width="140" height="21" alt="MulTicket" style="display:block;border:0;outline:none;">
+    </td>
+  </tr>
+
+  <!-- 타이틀 -->
+  <tr>
+    <td style="padding:32px 32px 4px;">
+      <p style="margin:0;font-size:22px;font-weight:700;line-height:1.36;color:#151a23;">멀티켓 예매취소 메일입니다.</p>
+      <p style="margin:8px 0 0;font-size:15px;font-weight:400;line-height:1.33;color:#6b7382;">[[${buyerName}]]님, 안녕하세요.<br>[[${occurredAt != null ? #temporals.format(occurredAt, 'yyyy.MM.dd HH:mm') : '-'}]]에 요청하신 예매 취소가 정상적으로 처리되었습니다.</p>
+    </td>
+  </tr>
+
+  <!-- 상태 배지 + 공연 기본 정보 -->
+  <tr>
+    <td style="padding:24px 32px 0;">
+      <span style="display:inline-block;font-size:13px;font-weight:700;background-color:#f6f7f9;color:#6b7382;padding:4px 12px;border-radius:9999px;">취소완료</span>
+      <p style="margin:12px 0 4px;font-size:20px;font-weight:700;line-height:1.33;color:#151a23;">[[${performanceTitle}]]</p>
+    </td>
+  </tr>
+
+  <!-- 취소 상세 -->
+  <tr>
+    <td style="padding:20px 32px 0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eaecf0;">
         <tr>
-            <td style="padding:8px 0; color:#999; width:100px;">공연명</td>
-            <td style="padding:8px 0; color:#333;" th:text="${performanceTitle}"></td>
+          <td style="padding:12px 0;font-size:14px;color:#6b7382;width:110px;border-bottom:1px solid #eaecf0;">예매번호</td>
+          <td style="padding:12px 0;font-size:15px;color:#374152;border-bottom:1px solid #eaecf0;">[[${reservationNumber ?: '-'}]]</td>
         </tr>
         <tr>
-            <td style="padding:8px 0; color:#999;">관람일시</td>
-            <td style="padding:8px 0; color:#333;" th:text="${showDateTime} != null ? ${#temporals.format(showDateTime, 'yyyy.MM.dd HH:mm')} : '-'"></td>
+          <td style="padding:12px 0;font-size:14px;color:#6b7382;border-bottom:1px solid #eaecf0;">예매자명</td>
+          <td style="padding:12px 0;font-size:15px;color:#374152;border-bottom:1px solid #eaecf0;">[[${buyerName}]]</td>
         </tr>
         <tr>
-            <td style="padding:8px 0; color:#999;">환불 금액</td>
-            <td style="padding:8px 0; color:#333;" th:text="${#numbers.formatInteger(amount, 1, 'COMMA')} + '원'"></td>
+          <td style="padding:12px 0;font-size:14px;color:#6b7382;border-bottom:1px solid #eaecf0;">관람일시</td>
+          <td style="padding:12px 0;font-size:15px;color:#374152;border-bottom:1px solid #eaecf0;">[[${showDateTime != null ? #temporals.format(showDateTime, 'yyyy.MM.dd HH:mm') : '-'}]]</td>
         </tr>
-    </table>
-    <p style="color:#999; font-size:13px;">환불은 결제 수단에 따라 처리 기간이 다를 수 있습니다. 문의사항이 있으시면 고객센터로 연락해주세요.</p>
-</div>
+        <tr>
+          <td style="padding:12px 0;font-size:14px;color:#6b7382;border-bottom:1px solid #eaecf0;">티켓 수</td>
+          <td style="padding:12px 0;font-size:15px;color:#374152;border-bottom:1px solid #eaecf0;">[[${ticketCount ?: '-'}]]매 ([[${discountLabel}]])</td>
+        </tr>
+        <tr>
+          <td style="padding:12px 0;font-size:14px;color:#6b7382;border-bottom:1px solid #eaecf0;">공연장명</td>
+          <td style="padding:12px 0;font-size:15px;color:#374152;border-bottom:1px solid #eaecf0;">[[${venueName ?: '-'}]]</td>
+        </tr>
+        <tr>
+          <td style="padding:12px 0;font-size:14px;color:#6b7382;">취소일시</td>
+          <td style="padding:12px 0;font-size:15px;color:#374152;">[[${occurredAt != null ? #temporals.format(occurredAt, 'yyyy.MM.dd HH:mm') : '-'}]]</td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+
+  <!-- 환불 정보 -->
+  <tr>
+    <td style="padding:24px 32px 0;">
+      <p style="margin:0 0 8px;font-size:14px;font-weight:700;color:#151a23;">환불 정보</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f9f9fb;border-radius:8px;">
+        <tr>
+          <td style="padding:10px 14px;font-size:14px;color:#6b7382;width:140px;">상품 금액</td>
+          <td style="padding:10px 14px;font-size:15px;color:#374152;">[[${originalAmount != null ? #numbers.formatInteger(originalAmount, 1, 'COMMA') + '원' : '-'}]]</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 14px;font-size:14px;color:#6b7382;">할인 금액</td>
+          <td style="padding:10px 14px;font-size:15px;color:#374152;">[[${discountAmount != null ? '-' + #numbers.formatInteger(discountAmount, 1, 'COMMA') + '원' : '-'}]]</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 14px;font-size:14px;color:#6b7382;">결제 금액</td>
+          <td style="padding:10px 14px;font-size:15px;color:#374152;">[[${paidAmount != null ? #numbers.formatInteger(paidAmount, 1, 'COMMA') + '원' : '-'}]]</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 14px;font-size:14px;color:#6b7382;">취소수수료</td>
+          <td style="padding:10px 14px;font-size:15px;color:#374152;">[[${cancelFee != null ? '-' + #numbers.formatInteger(cancelFee, 1, 'COMMA') + '원' : '-'}]]</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 14px;font-size:14px;color:#6b7382;border-top:1px solid #eaecf0;">환불 금액</td>
+          <td style="padding:10px 14px;font-size:17px;font-weight:700;color:#151a23;border-top:1px solid #eaecf0;">[[${refundAmount != null ? #numbers.formatInteger(refundAmount, 1, 'COMMA') + '원' : '-'}]]</td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+
+  <!-- 환불 안내 -->
+  <tr>
+    <td style="padding:20px 32px 0;">
+      <p style="margin:0 0 6px;font-size:14px;font-weight:700;color:#151a23;">환불 안내</p>
+      <p style="margin:0;font-size:12px;line-height:1.6;color:#6b7382;">
+        카드결제 환불은 취소 후 3~6일 후에 카드사의 취소가 확인되나, 예매취소시점과 해당 카드사의 환불 처리기준에 따라 취소 금액의 환급방법과 환급일은 다소 차이가 있을 수 있습니다.
+      </p>
+    </td>
+  </tr>
+
+  <!-- 취소/환불 규정 (전체) -->
+  <tr>
+    <td style="padding:24px 32px 0;">
+      <p style="margin:0 0 10px;font-size:14px;font-weight:700;color:#151a23;">취소/환불 규정</p>
+
+      <p style="margin:0 0 6px;font-size:13px;font-weight:700;color:#374152;">유료공연</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #eaecf0;border-radius:8px;border-collapse:separate;overflow:hidden;">
+        <tr style="background-color:#f9f9fb;">
+          <td style="padding:8px 12px;font-size:13px;font-weight:700;color:#6b7382;border-bottom:1px solid #eaecf0;">취소 시점</td>
+          <td style="padding:8px 12px;font-size:13px;font-weight:700;color:#6b7382;border-bottom:1px solid #eaecf0;">환불 금액</td>
+        </tr>
+        <tr>
+          <td style="padding:8px 12px;font-size:13px;color:#374152;border-bottom:1px solid #eaecf0;">관람일 10일 전까지</td>
+          <td style="padding:8px 12px;font-size:13px;color:#374152;border-bottom:1px solid #eaecf0;">전액 환불</td>
+        </tr>
+        <tr>
+          <td style="padding:8px 12px;font-size:13px;color:#374152;border-bottom:1px solid #eaecf0;">관람일 9일~7일 전까지</td>
+          <td style="padding:8px 12px;font-size:13px;color:#374152;border-bottom:1px solid #eaecf0;">90% 환불</td>
+        </tr>
+        <tr>
+          <td style="padding:8px 12px;font-size:13px;color:#374152;border-bottom:1px solid #eaecf0;">관람일 6일~3일 전까지</td>
+          <td style="padding:8px 12px;font-size:13px;color:#374152;border-bottom:1px solid #eaecf0;">80% 환불</td>
+        </tr>
+        <tr>
+          <td style="padding:8px 12px;font-size:13px;color:#374152;">관람일 2일~1일 전까지</td>
+          <td style="padding:8px 12px;font-size:13px;color:#374152;">70% 환불</td>
+        </tr>
+      </table>
+      <p style="margin:8px 0 0;font-size:11px;line-height:1.6;color:#9ba1b0;">
+        · 예매 후 24시간 이내 취소 시 전액 환불됩니다 (단, 관람일 3일 전까지에 한함).<br>
+        · 1건의 예매는 전체 취소만 가능하며, 매수 일부 취소는 불가합니다.<br>
+        · 천재지변 등 불가항력적인 사유로 공연이 취소되는 경우 전액 환불됩니다.
+      </p>
+
+      <p style="margin:16px 0 6px;font-size:13px;font-weight:700;color:#374152;">무료공연</p>
+      <p style="margin:0;font-size:11px;line-height:1.6;color:#9ba1b0;">
+        · 관람일 전일까지 예매 내역에서 직접 취소할 수 있습니다.<br>
+        · 취소 없이 참석하지 않을 경우(노쇼), 반복 시 무료공연 예매 이용이 제한될 수 있습니다.
+      </p>
+    </td>
+  </tr>
+
+  <!-- 앱 설치 유도 배너 -->
+  <tr>
+    <td style="padding:24px 32px 0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#eaecf0;border-radius:12px;">
+        <tr>
+          <td style="padding:20px 20px 16px;">
+            <p style="margin:0 0 4px;font-size:15px;font-weight:700;color:#151a23;">앱으로 더 빠르고 편리하게!</p>
+            <p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#374152;">예매내역, 공연 상세정보는 멀티켓 앱에서 확인해주세요.<br>앱스토어·플레이스토어에서 '멀티켓' 검색 또는 QR코드로 바로 설치하실 수 있습니다.</p>
+            <table role="presentation" cellpadding="0" cellspacing="0">
+              <tr>
+                <td align="center" style="padding-right:24px;" th:if="${!#strings.isEmpty(androidQrUrl)}">
+                  <img th:src="${androidQrUrl}" width="76" height="76" alt="Android 설치 QR코드" style="display:block;border-radius:4px;">
+                  <p style="margin:6px 0 0;font-size:11px;color:#6b7382;">Android</p>
+                </td>
+                <td align="center" th:if="${!#strings.isEmpty(iosQrUrl)}">
+                  <img th:src="${iosQrUrl}" width="76" height="76" alt="iOS 설치 QR코드" style="display:block;border-radius:4px;">
+                  <p style="margin:6px 0 0;font-size:11px;color:#6b7382;">iOS</p>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+
+  <!-- 푸터 -->
+  <tr>
+    <td style="padding:28px 32px 32px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eaecf0;">
+        <tr>
+          <td>
+            <p style="margin:0 0 8px;font-size:11px;color:#9ba1b0;">본 메일은 발신전용으로 회신하실 경우 답변되지 않습니다. 문의사항은 고객센터를 통해 접수해 주시기 바랍니다.</p>
+            <p style="margin:0 0 10px;font-size:11px;line-height:1.7;color:#9ba1b0;">
+              상호명 멀티켓 · 대표자 황수민 · 사업자등록번호 111-06-24532<br>
+              통신판매신고 2026-서울중랑-1302<br>
+              주소 서울특별시 중랑구 동일로157길 19, 393호(묵동, 기영빌딩)
+            </p>
+            <p style="margin:0 0 10px;font-size:12px;color:#374152;">
+              문의: <a href="mailto:contact@multicket.co.kr" style="color:#151a23;text-decoration:none;">contact@multicket.co.kr</a> ·
+              <a href="https://pf.kakao.com/_ycJxnX" style="color:#151a23;text-decoration:none;">카카오톡 1:1 문의</a><br>
+              연중무휴 09:00~22:00
+            </p>
+            <p style="margin:0;font-size:11px;color:#9ba1b0;">Copyright ©멀티켓. All rights reserved.</p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+
+</table>
+</td>
+</tr>
+</table>
 </body>
 </html>

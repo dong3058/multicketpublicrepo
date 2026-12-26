@@ -1,6 +1,9 @@
 package com.yeogong.demo.security.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yeogong.demo.member.domain.LoginType;
+import com.yeogong.demo.member.domain.MemberStatus;
+import com.yeogong.demo.member.domain.MemberType;
 import com.yeogong.demo.member.domain.entity.Member;
 import com.yeogong.demo.member.repository.MemberAdvanceRepository;
 import com.yeogong.demo.redis.service.RedisUserInfoService;
@@ -20,6 +23,8 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -110,5 +115,22 @@ class CustomOAuth2LoginSuccessHandlerTest {
         verify(redisUserInfoService).setLoginUserInfo(eq(MEMBER_ID), eq("{}"), eq(REFRESH_TOKEN));
         verify(memberRepository).updateLastLoginAt(MEMBER_ID);
         assertThat(response.getStatus()).isEqualTo(302);
+    }
+
+    @Test
+    @DisplayName("provider 토큰은 저장할 때 쓰인 키(회원 id)로 조회한다 — 고정 문자열로 조회하면 토큰을 찾지 못한다")
+    void loadsAuthorizedClient_byMemberIdKey() throws Exception {
+        Member member = Member.builder().email("social@yeogong.com").loginType(LoginType.GOOGLE)
+                .memberType(MemberType.AUDIENCE).memberStatus(MemberStatus.COMPLETE).build();
+        ReflectionTestUtils.setField(member, "id", MEMBER_ID);
+        CustomOAuth2User principal = CustomOAuth2User.builder()
+                .id(MEMBER_ID).member(member).email(member.getEmail()).build();
+        when(objectMapper.writeValueAsString(member)).thenReturn("{}");
+        when(jwtUtility.genRefreshToken(MEMBER_ID)).thenReturn(REFRESH_TOKEN);
+
+        handler.onAuthenticationSuccess(new MockHttpServletRequest(), new MockHttpServletResponse(),
+                new OAuth2AuthenticationToken(principal, principal.getAuthorities(), "google"));
+
+        verify(oAuth2AuthorizedClientService).loadAuthorizedClient("google", String.valueOf(MEMBER_ID));
     }
 }

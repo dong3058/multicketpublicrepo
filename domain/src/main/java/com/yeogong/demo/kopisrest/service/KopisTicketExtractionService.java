@@ -11,6 +11,7 @@ import com.yeogong.demo.kopisrest.entity.KopisOutboundItem;
 import com.yeogong.demo.kopisrest.mapper.KopisTicketItemMapper;
 import com.yeogong.demo.payment.entity.Order;
 import com.yeogong.demo.ticket.entity.TicketPurChaseLog;
+import com.yeogong.demo.ticket.service.TicketAccountService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -40,6 +41,7 @@ public class KopisTicketExtractionService {
     private final OrderPort orderPort;
     private final TicketPurchaseLogPort ticketPurchaseLogPort;
     private final KopisPort kopisPort;
+    private final TicketAccountService ticketAccountService;
     private final KopisTicketItemMapper kopisTicketItemMapper;
     private final ObjectMapper objectMapper;
 
@@ -61,8 +63,9 @@ public class KopisTicketExtractionService {
             return;
         }
 
+        Long seatCount = ticketAccountService.findCurrentSeasonAmount(order.getPerformance());
         for (String ntssOrCancl : eventTypes) {
-            for (TicketListItem item : buildItems(order, ntssOrCancl)) {
+            for (TicketListItem item : buildItems(order, ntssOrCancl, seatCount)) {
                 kopisPort.save(
                         KopisOutboundItem.builder()
                                 .gubun(KopisOutboundGubun.TICKET_LIST)
@@ -78,15 +81,16 @@ public class KopisTicketExtractionService {
 
     /**
      * 주문의 {@link TicketPurChaseLog}를 {@code originalCount} 기준으로 티켓 1매 단위로 펼쳐 각각
-     * 금액을 배분한다. 배분은 정가(unitPrice) 비례로 내림 계산하고, 마지막 티켓이 반올림 잔액을
-     * 흡수해 합계가 {@code order.getOriginalPaidAmount()}와 정확히 일치하도록 한다 — 운영정책상
+     * 금액을 배분한다. 티켓마다 할인이 다를 수 있으므로 행별 결제액을 그 행의 티켓에 나누고 행의 마지막 티켓이
+     * 나머지를 흡수한다. 행별 할인 기록이 없는 과거 주문은 정가(unitPrice) 비례로 내림 계산하고, 마지막 티켓이
+     * 반올림 잔액을 흡수한다. 어느 쪽이든 합계가 {@code order.getOriginalPaidAmount()}와 정확히 일치하도록 한다 — 운영정책상
      * 취소결제금액도 예매금액과 동일해야 하므로(예매/취소 공통), 이 합계는 두 이벤트 모두 같은
      * 기준(originalPaidAmount)을 쓴다.
      *
      * <p>이 합계가 같은 날짜의 dailysumList 집계(Order.paidAmount/cancelAmount 기준 별도 계산,
      * {@code KopisOrderQueryRepositoryImpl.getAggregates}) 와 어긋나면 KOPIS 1021 검증에 걸린다.</p>
      */
-    private List<TicketListItem> buildItems(Order order, String ntssOrCancl) {
+    private List<TicketListItem> buildItems(Order order, String ntssOrCancl, Long seatCount) {
         // id(PK) 오름차순 고정 — 예매 때와 취소 때 서로 다른 날짜에 각각 호출돼도 항상 같은 순서로
         // 쪼개져야 ticketInnb 채번이 양쪽에서 일치한다(findByOrder_OrderId 주석 참고).
         List<TicketPurChaseLog> logs = ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc(order.getOrderId());
@@ -100,6 +104,8 @@ public class KopisTicketExtractionService {
         long totalListPrice = logs.stream().mapToLong(l -> l.getUnitPrice() * l.getOriginalCount()).sum();
         long totalActualPaid = order.getOriginalPaidAmount();
 
+        boolean paidByLog = hasPaidAmountPerLog(logs, totalActualPaid);
+
         List<TicketListItem> items = new ArrayList<>();
         long allocated = 0L;
         long sequence = 0L;
@@ -107,7 +113,12 @@ public class KopisTicketExtractionService {
             for (long i = 0; i < purchaseLog.getOriginalCount(); i++) {
                 sequence++;
                 long amount;
-                if (sequence == totalCount) {
+                if (paidByLog) {
+                    long logPaid = purchaseLog.resolvePaidAmount();
+                    long perTicket = logPaid / purchaseLog.getOriginalCount();
+                    boolean lastOfLog = i == purchaseLog.getOriginalCount() - 1;
+                    amount = lastOfLog ? logPaid - perTicket * i : perTicket;
+                } else if (sequence == totalCount) {
                     amount = totalActualPaid - allocated; // 마지막 티켓이 반올림 잔액 흡수
                 } else if (totalListPrice == 0) {
                     amount = 0L;
@@ -116,10 +127,17 @@ public class KopisTicketExtractionService {
                 }
                 allocated += amount;
                 String ticketInnb = order.getOrderId() + "-" + sequence;
-                items.add(kopisTicketItemMapper.toTicketListItem(order, purchaseLog, ticketInnb, amount, ntssOrCancl));
+                items.add(kopisTicketItemMapper.toTicketListItem(order, purchaseLog, ticketInnb, amount, ntssOrCancl,
+                        seatCount));
             }
         }
         return items;
+    }
+
+    /** 모든 행의 결제액을 알고 그 합이 주문 결제액과 같을 때만 행별로 나눈다 — 합계가 어긋나면 집계 검증(1021)에 걸린다. */
+    private static boolean hasPaidAmountPerLog(List<TicketPurChaseLog> logs, long totalActualPaid) {
+        return logs.stream().allMatch(l -> l.getDiscountAmount() != null)
+                && logs.stream().mapToLong(TicketPurChaseLog::resolvePaidAmount).sum() == totalActualPaid;
     }
 
     /**

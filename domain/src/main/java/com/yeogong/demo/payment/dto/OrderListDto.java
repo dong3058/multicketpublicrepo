@@ -3,6 +3,7 @@ package com.yeogong.demo.payment.dto;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.yeogong.demo.payment.entity.TicketOrderStatus;
 import com.yeogong.demo.ticket.DiscountType;
+import com.yeogong.demo.ticket.policy.AppliedDiscountNames;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -29,7 +30,7 @@ public class OrderListDto {
     @Schema(description = "티켓 예매상태 — PENDING(결제대기)/SUCCESS(결제완료)/FAIL(결제실패)/CANCEL(결제취소). 목록 조회에는 SUCCESS·CANCEL만 나오고, " +
             "PENDING·FAIL은 paymentId 단건 조회에서만 볼 수 있다", example = "CANCEL")
     private TicketOrderStatus ticketOrderStatus;
-    @Schema(description = "구매한 티켓 종류별 정보")
+    @Schema(description = "구매한 티켓 정보 — 티켓 종류와 적용 할인이 같은 티켓끼리 한 항목")
     private List<TicketInfoDtos> ticketInfoDtosList;
     @Schema(description = "실제 결제 확정액(할인 반영) — 주문에 저장된 결제 금액 그대로(paidAmount + cancelAmount). 취소 주문도 원래 결제했던 금액, " +
             "결제대기 취소로 FAIL이 된 주문은 결제 예정 금액(전액 환불 처리), 결제 실패(Transaction.Failed)로 FAIL이 된 주문은 0")
@@ -38,8 +39,9 @@ public class OrderListDto {
             "비율로 다시 계산하지 않는다. CANCEL은 관람일까지 남은 일수별 환불 비율(또는 관리자 지정 금액)로 환불된 금액, " +
             "결제대기 취소로 FAIL이 된 주문은 결제 예정 금액 전액, 결제 실패·SUCCESS·PENDING은 0", example = "9000")
     private Long refundAmount;
-    @Schema(description = "할인명 — 주문 생성 시점에 적용된 할인의 이름 스냅샷. discount id 자체는 창작자가 " +
-            "이름/삭제 여부를 바꿀 수 있는 살아있는 데이터라 내려주지 않는다. 할인 미적용 주문은 null")
+    @Schema(description = "할인명 — 조회 시점에 티켓별 구매 로그의 할인 스냅샷에서 조립한다(이름이 바뀌거나 삭제될 수 있는 " +
+            "discount id 자체는 내려주지 않는다). 할인 미적용 주문은 null. 종류·값·이름이 같은 할인은 한 번만, " +
+            "서로 다른 할인은 \", \"로 이어 붙인다(티켓별 할인은 ticketInfoDtosList 참고)")
     private String discountName;
     @Schema(description = "할인 금액 — 주문 생성 시점에 실제 계산돼 저장된 값. 이 필드가 생기기 전(과거)에 " +
             "생성된 주문은 값이 없어 0으로 내려간다")
@@ -79,7 +81,7 @@ public class OrderListDto {
 
     public OrderListDto(Long orderId, String paymentId, LocalDateTime enableDate, LocalDateTime purchaseDate,
                         TicketOrderStatus ticketOrderStatus,
-                        DiscountType discountType, String discountValue, String discountName, Long discountAmount,
+                        DiscountType discountType, String discountValue, Long discountAmount,
                         Long finalPaymentAmount, Long refundAmount,
                         Long performanceId, String performanceTitle, String posterUrl, String venueName,
                         String buyerName, LocalDate buyerBirthDate, String buyerEmail, String buyerPhoneNumber) {
@@ -90,7 +92,6 @@ public class OrderListDto {
         this.ticketOrderStatus = ticketOrderStatus;
         this.discountType = discountType;
         this.discountValue = discountValue;
-        this.discountName = discountName;
         this.discountAmount = discountAmount;
         this.finalPaymentAmount = finalPaymentAmount;
         this.refundAmount = refundAmount;
@@ -107,12 +108,12 @@ public class OrderListDto {
     // 시즌(seasonId/seasonNo)까지 받는 프로젝션용 생성자 — 기존 생성자를 쓰는 곳(테스트 등)은 그대로 둔다.
     public OrderListDto(Long orderId, String paymentId, LocalDateTime enableDate, LocalDateTime purchaseDate,
                         TicketOrderStatus ticketOrderStatus,
-                        DiscountType discountType, String discountValue, String discountName, Long discountAmount,
+                        DiscountType discountType, String discountValue, Long discountAmount,
                         Long finalPaymentAmount, Long refundAmount,
                         Long performanceId, String performanceTitle, String posterUrl, String venueName,
                         String buyerName, LocalDate buyerBirthDate, String buyerEmail, String buyerPhoneNumber,
                         Long seasonId, Integer seasonNo) {
-        this(orderId, paymentId, enableDate, purchaseDate, ticketOrderStatus, discountType, discountValue, discountName,
+        this(orderId, paymentId, enableDate, purchaseDate, ticketOrderStatus, discountType, discountValue,
                 discountAmount, finalPaymentAmount, refundAmount, performanceId, performanceTitle, posterUrl, venueName,
                 buyerName, buyerBirthDate, buyerEmail, buyerPhoneNumber);
         this.seasonId = seasonId;
@@ -122,6 +123,9 @@ public class OrderListDto {
     public void addTicketInfo(TicketInfoDtos ticketInfoDto) {
         if (ticketInfoDtosList == null) ticketInfoDtosList = new ArrayList<>();
         ticketInfoDtosList.add(ticketInfoDto);
+        discountName = AppliedDiscountNames.join(ticketInfoDtosList.stream()
+                .map(ti -> new AppliedDiscountNames.AppliedDiscount(
+                        ti.getDiscountType(), ti.getDiscountValue(), ti.getDiscountName())));
     }
 
 }

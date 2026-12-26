@@ -26,8 +26,15 @@
 - 공연 수정 v2(`PUT /api/v2/creator/update`) 추가 — `seasonId`로 고칠 시즌을 고르고, 회차(`ticketDates`)·티켓 종류(`ticketInfos`)·할인(`discounts`)은 바뀌는 항목만 담는 diff 형식으로 보냄. `seasonId` 없이 티켓 값을 보내면 오픈런 공연에 다음 시즌을 추가. 응답은 v2 창작자 상세와 같은 모양 (v2, v1은 기존 요청 모양 유지)
 - 공연 상세(`GET /api/v1/performances/{id}`, `GET /api/v1/creator/detail/{id}`, `GET /api/v1/admin/performance/detail`), 창작자 대시보드(`GET /api/v1/creator/dashboard/{performanceId}`), 관리자 공연 통계(`GET /api/v1/admin/performance/{performanceId}/statistics`)에 조회할 시즌을 고르는 `seasonId` 쿼리 파라미터(선택) 추가
 - 상세·통계 응답에 시즌 목록(`seasons`)과 선택된 시즌(`selectedSeasonId`), 회차 항목(`TicketDateDto`)에 `seasonId`, 주문 목록 항목에 `seasonId`·`seasonNo` 필드 추가
+- 주문 목록·주문 상세 조회 응답의 티켓 종류별 항목(`ticketInfoDtosList[]`)에 그 항목에 적용된 할인 종류(`discountType`)·값(`discountValue`)·이름(`discountName`)·금액(`discountAmount`) 필드 추가 — 티켓마다 다른 할인이 섞인 주문(v3)은 주문 전체 할인 필드(`discountName` 등)만으로 구분이 안 되므로 항목 단위로 확인. 할인 미적용 항목은 `discountType`/`discountValue`/`discountName`이 null, `discountAmount`는 0(기록이 없는 과거 주문만 null)
+- 티켓 구매 v3(`POST /api/v3/ticket/purchase`) 추가 — 할인을 주문 전체(`discountId`)가 아니라 구매 항목별(`ticketItems[].discountId`)로 선택. 티켓 한 장에는 할인 하나만 적용되므로 할인별로 매수를 나눠 보내야 함(예: 서로 다른 할인 3개면 `count:1`인 항목 3개). 결제 금액(`purchaseAmount`)은 할인 적용 후 금액의 합계이며, 취소·결제 확인은 v1과 동일한 엔드포인트(`POST /api/v1/order/ticket/confirm` 등) 사용. v1(`POST /api/v1/ticket/purchase`)은 기존처럼 주문 전체에 할인 하나만 적용하는 동작을 그대로 유지하며, 요청 수 제한은 v1·v3이 버킷 하나를 공유함
+- 창작자 예매 내역 CSV(`GET /api/v1/creator/reservations/export/{performanceId}/{ticketDateId}`, `GET /api/v1/creator/reservations/export/{performanceId}`)에 마지막 열로 "할인명" 컬럼 추가 — 할인명 뒤에 매수를 붙여(예: `국가유공자2 / 학생1`) 적용된 할인별로 몇 장인지 보여주며, 할인이 없으면 공란
+- 창작자 예매자 리스트 조회(`GET /api/v1/creator/reservations/{performanceId}/{ticketDateId}/list/{cursorId}`, `GET /api/v1/creator/reservations/{performanceId}/list/{cursorId}`) 응답 항목에 위와 같은 규칙의 `discountSummary` 필드 추가(할인 없으면 null)
 
 ### Fixed
+- 소셜 로그인(`GET /oauth2/authorization/{google|kakao|naver|apple}`, `POST /api/v1/member/oauth2/login`)에서 이메일은 같지만 가입 당시와 다른 소셜 제공자로 로그인을 시도하면 404로 거부 — 이메일만 같으면 다른 제공자로 가입된 계정에 로그인되던 문제 수정
+- SDK 토큰 로그인(`POST /api/v1/member/oauth2/login`)의 카카오/네이버 `providerToken`이 실제로 우리 앱에 발급된 토큰인지 검증 — 다른 앱에 발급된 토큰이면 404. **(호환성 변경, breaking) 네이버는 `providerRefreshToken`이 선택값에서 필수값으로 바뀜** — 생략하면 400이므로, 네이버 앱 로그인을 쓰는 클라이언트는 반드시 `providerRefreshToken`을 함께 보내야 함
+- 주문 목록·주문 상세 조회 응답의 주문 전체 할인명(`discountName`) — 종류·값·이름이 모두 같은 할인을 서로 다른 항목에 섞어 쓴 주문은 중복 없이 한 번만 표시
 - 결제 확인(`POST /ticket/confirm`) 금액 불일치 자동 취소, 결제 취소(`POST /ticket/cancel`), 관리자 환불(`PATCH /admin/order/{orderId}/refund`) 중 PG사 자체 오류가 나면 원인 불명 오류 대신 "결제 취소중 PG사 오류가 발생했습니다" 메시지로 응답
 - v2 presign(`POST /api/v2/s3/presignurl`) 요청을 파일 업로드(multipart)에서 JSON으로 변경 — 이제 파일을 보내지 않고 `checksumSha256`(파일 전체 SHA-256을 Base64로, 클라이언트가 미리 계산)·`fileType`(image/jpeg·image/png·image/webp)·`contentLength`(바이트, 5MB까지)·`s3RefType`을 보내면 그 값으로 presigned URL을 서명함(체크섬 형식 오류·5MB 초과·0 이하 크기는 400). 실제로 이미지가 맞는지와 해상도(한 변 8000px 또는 전체 2400만 픽셀 초과) 확인은 업로드 완료 뒤 서버가 비동기로 수행하며, 위반 시 요청은 이미 200으로 끝난 뒤 실패로만 남음(즉시 400 응답 아님)
 - 소셜 로그인(`GET /oauth2/authorization/{google|kakao|naver|apple}`) 완료 후 리다이렉트에서 access 토큰을 담은 `?token=` 쿼리스트링 제거. refresh 쿠키만 내려가며, 프론트는 도착 페이지에서 `POST /api/v1/member/token/refresh`를 쿠키 포함 호출해 `Authorization` 응답 헤더로 access 토큰을 받아야 함
@@ -45,6 +52,7 @@
 - 공연 수정(`PUT /api/v1/creator/update`, v2 포함)에서 `limitTime`·`inquiryContent`·`organizer`·`precautions`·`maxReservationPerPerson`을 빼고 보내면 기존값 유지(기존에는 null로 지워짐). 비우려면 `organizer`·`precautions`는 빈 문자열, `limitTime`은 0(회차 시작까지 예매)
 - 공연 수정에서 `amount`만 바꿔도 기존 회차 잔여석이 같은 차이만큼 함께 조정됨(기존에는 회차 잔여석이 예전 값에 머묾)
 - KOPIS 전송을 켜고 `singleSale`을 비우면 `false`(N)로 저장되어 상세 조회에도 `false`로 내려감(기존 `null`)
+- 주문 취소·결제 실패 처리로 회차 잔여석(`amountLeft`)을 복원할 때, 상한을 공연의 대표 시즌이 아니라 그 회차가 속한 시즌의 좌석 수로 계산(기존: 대표 시즌과 좌석 수가 다른 시즌의 회차를 취소하면 잔여석이 잘못 제한되어 복원됨)
 
 ## [1.2.0] - 2026-11-13
 

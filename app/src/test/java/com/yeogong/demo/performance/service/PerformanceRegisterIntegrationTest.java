@@ -90,21 +90,21 @@ class PerformanceRegisterIntegrationTest {
         int crewCount = countBy("SELECT COUNT(*) FROM crew_info WHERE performance_id = ?", performanceId);
         assertThat(crewCount).isEqualTo(2);
 
-        Long ticketAmount = jdbcTemplate.queryForObject(
-                "SELECT ticket_amount FROM performance WHERE id = ?", Long.class, performanceId);
-        assertThat(ticketAmount).isEqualTo(100L);
+        Long seasonAmount = jdbcTemplate.queryForObject(
+                "SELECT amount FROM performance_season WHERE performance_id = ? AND season_no = 1", Long.class, performanceId);
+        assertThat(seasonAmount).isEqualTo(100L);
 
-        int dateCount = countBy("SELECT COUNT(*) FROM ticket_date WHERE performance_id = ?", performanceId);
+        int dateCount = countBy("SELECT COUNT(*) FROM ticket_date WHERE season_id IN (SELECT id FROM performance_season WHERE performance_id = ?)", performanceId);
         assertThat(dateCount).isEqualTo(2);
 
-        int infoCount = countBy("SELECT COUNT(*) FROM ticket_info WHERE performance_id = ?", performanceId);
+        int infoCount = countBy("SELECT COUNT(*) FROM ticket_info WHERE season_id IN (SELECT id FROM performance_season WHERE performance_id = ?)", performanceId);
         assertThat(infoCount).isEqualTo(1);
 
         // 회차·티켓은 전부 1번 시즌에 묶인다.
         int seasonCount = countBy("SELECT COUNT(*) FROM performance_season WHERE performance_id = ? AND season_no = 1", performanceId);
         assertThat(seasonCount).isEqualTo(1);
-        int unboundCount = countBy("SELECT COUNT(*) FROM ticket_date WHERE performance_id = ? AND season_id IS NULL", performanceId)
-                + countBy("SELECT COUNT(*) FROM ticket_info WHERE performance_id = ? AND season_id IS NULL", performanceId);
+        int unboundCount = jdbcTemplate.queryForObject("SELECT (SELECT COUNT(*) FROM ticket_date WHERE season_id IS NULL)"
+                + " + (SELECT COUNT(*) FROM ticket_info WHERE season_id IS NULL)", Integer.class);
         assertThat(unboundCount).isZero();
     }
 
@@ -182,7 +182,7 @@ class PerformanceRegisterIntegrationTest {
         return request;
     }
 
-    private TicketInfoRequest buildTicketInfo(TicketType type, Long price) {
+    private TicketInfoRequest buildTicketInfo(String type, Long price) {
         TicketInfoRequest req = new TicketInfoRequest();
         ReflectionTestUtils.setField(req, "ticketType", type);
         ReflectionTestUtils.setField(req, "price", price);

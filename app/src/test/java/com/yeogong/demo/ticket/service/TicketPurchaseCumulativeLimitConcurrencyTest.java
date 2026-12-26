@@ -1,5 +1,6 @@
 package com.yeogong.demo.ticket.service;
 
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.block.repository.BlockRepositoryAdvance;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.favorite.repository.FavoriteRepositoryAdvance;
@@ -126,7 +127,6 @@ class TicketPurchaseCumulativeLimitConcurrencyTest {
                     .venue_name("테스트 극장")
                     .area("서울특별시")
                     .build();
-            perf.updateTicketAmount(100L);
             perf.updateInquiryInfo(null, maxPerPerson);
             return em.persist(perf);
         });
@@ -134,7 +134,7 @@ class TicketPurchaseCumulativeLimitConcurrencyTest {
 
     private TicketDate persistTicketDate(Performance performance, long amountLeft) {
         return txTemplate.execute(status -> em.persist(TicketDate.builder()
-                .performance(performance)
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), performance))
                 .enableDate(LocalDateTime.now().plusDays(7))
                 .amountLeft(amountLeft)
                 .build()));
@@ -142,7 +142,7 @@ class TicketPurchaseCumulativeLimitConcurrencyTest {
 
     private void persistTicketInfo(Performance performance) {
         txTemplate.execute(status -> em.persist(TicketInfo.builder()
-                .performance(performance)
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), performance))
                 .ticketType(TicketType.NORMAL)
                 .price(10_000L)
                 .build()));

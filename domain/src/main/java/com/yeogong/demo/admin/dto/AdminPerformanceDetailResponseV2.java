@@ -125,7 +125,8 @@ public class AdminPerformanceDetailResponseV2 {
 
     public static AdminPerformanceDetailResponseV2 of(Performance performance,
                                                     com.yeogong.demo.ticket.dto.TicketAccountResponse ticketAccount,
-                                                    List<TicketDateDto> ticketDates) {
+                                                    List<TicketDateDto> ticketDates,
+                                                    Long amount) {
         Member member = performance.getMember();
         Member resolved = MemberFallback.resolve(member).orElse(null);
 
@@ -154,7 +155,7 @@ public class AdminPerformanceDetailResponseV2 {
                 .createDate(performance.getCreateDate())
                 .updateDate(performance.getUpdateDate())
                 .crewInfos(CrewInfoDto.listFrom(performance.getCrewInfos()))
-                .amount(performance.getTicketAmount())
+                .amount(amount)
                 .ticketDates(ticketDates)
                 .ticketInfos(ticketAccount.getTicketInfos() != null
                         ? ticketAccount.getTicketInfos() : List.of())

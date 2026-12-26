@@ -24,8 +24,10 @@ public record SocialLoginRequest(
         String providerToken,
 
         @Schema(description = """
-                KAKAO/NAVER 전용, 선택값 — SDK가 access_token과 함께 내려준 refresh_token을 그대로
-                실어 보내면 서버가 조건부로 저장한다(교환 불필요). GOOGLE/APPLE은 서버가 providerToken을
+                KAKAO/NAVER 전용 — SDK가 access_token과 함께 내려준 refresh_token.
+                - NAVER: 필수. 서버가 이 값을 갱신해 우리 앱에 발급된 토큰인지 확인한다(없으면 400)
+                - KAKAO: 선택. 실어 보내면 서버가 저장한다
+                GOOGLE/APPLE은 서버가 providerToken을
                 교환해 refresh_token을 직접 얻으므로 이 필드가 무시된다.
                 """)
         String providerRefreshToken

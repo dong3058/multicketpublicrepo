@@ -85,22 +85,21 @@ class MemberReadQueryCountTest {
                         .price(10000L).limitTime(30).build();
                 // 비수집 장르(차단된 연결)도 창작자 본인 목록에는 그대로 보여야 한다.
                 p.replaceGenres(List.of(play, classical));
-                p.updateTicketAmount(100L);
                 em.persist(p);
                 // 시즌이 있는 공연 — 상세가 시즌 목록·시즌 최저가까지 쓰는 경로를 센다.
                 PerformanceSeason season = PerformanceSeason.builder().performance(p).seasonNo(1)
                         .startDate(start).endDate(start.plusDays(30)).ticketOpenDate(start.minusDays(1)).amount(100L).build();
                 em.persist(season);
                 p.updateCurrentSeasonId(season.getId());
-                em.persist(TicketInfo.builder().performance(p).season(season).ticketType(TicketType.NORMAL).price(10000L).build());
-                em.persist(Discount.builder().performance(p).discountName("조기").discountType(DiscountType.values()[0])
+                em.persist(TicketInfo.builder().season(season).ticketType(TicketType.NORMAL).price(10000L).build());
+                em.persist(Discount.builder().season(season).discountName("조기").discountType(DiscountType.values()[0])
                         .discountValue("10").build());
                 for (int c = 0; c < 3; c++) {
                     em.persist(CrewInfo.builder().performance(p).name("배우" + c).castStaff(CastStaff.values()[0])
                             .role("역할").orderIndex(c).build());
                 }
                 for (int d = 0; d < 3; d++) {
-                    em.persist(TicketDate.builder().performance(p).season(season).enableDate(start.plusDays(d)).amountLeft(50L).build());
+                    em.persist(TicketDate.builder().season(season).enableDate(start.plusDays(d)).amountLeft(50L).build());
                 }
                 if (firstId == null) firstId = p.getId();
             }
@@ -115,7 +114,11 @@ class MemberReadQueryCountTest {
     @AfterEach
     void cleanup() {
         String perfIds = "SELECT id FROM performance WHERE member_id = " + creatorId;
-        for (String table : List.of("ticket_date", "ticket_info", "discount", "crew_info", "genre_association")) {
+        String seasonIds = "SELECT id FROM performance_season WHERE performance_id IN (" + perfIds + ")";
+        for (String table : List.of("ticket_date", "ticket_info", "discount")) {
+            jdbcTemplate.execute("DELETE FROM " + table + " WHERE season_id IN (" + seasonIds + ")");
+        }
+        for (String table : List.of("crew_info", "genre_association")) {
             jdbcTemplate.execute("DELETE FROM " + table + " WHERE performance_id IN (" + perfIds + ")");
         }
         jdbcTemplate.execute("UPDATE performance SET current_season_id = NULL WHERE member_id = " + creatorId);

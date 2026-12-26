@@ -1,5 +1,7 @@
 package com.yeogong.demo.payment;
 
+import com.yeogong.demo.performance.entity.PerformanceSeason;
+import com.yeogong.demo.performance.repository.PerformanceSeasonRepository;
 import com.yeogong.demo.DemoApplication;
 import com.yeogong.demo.config.batch.ThreadConfig;
 import com.yeogong.demo.config.infra.RedisConfig;
@@ -31,9 +33,11 @@ import com.yeogong.demo.payment.service.PaymentTransactionService;
 import com.yeogong.demo.payment.service.PaymentWebhookService;
 import com.yeogong.demo.performance.Performance;
 import com.yeogong.demo.performance.dto.Area;
+import com.yeogong.demo.performance.entity.PerformanceSeason;
 import com.yeogong.demo.performance.overseas.repository.OverseaAdvanceRepository;
 import com.yeogong.demo.performance.repository.AdvancePerformanceRepository;
 import com.yeogong.demo.performance.repository.PerformanceRepository;
+import com.yeogong.demo.performance.repository.PerformanceSeasonRepository;
 import com.yeogong.demo.performance.service.KopisScheduler;
 import com.yeogong.demo.security.dtos.CustomUserDetail;
 import com.yeogong.demo.ticket.TicketType;
@@ -119,6 +123,7 @@ class PaymentFlowIntegrationTest {
     @Autowired private CircuitBreakerRegistry circuitBreakerRegistry;
     @Autowired private MemberRepository memberRepository;
     @Autowired private PerformanceRepository performanceRepository;
+    @Autowired private PerformanceSeasonRepository seasonRepository;
     @Autowired private TicketDateRepository ticketDateRepository;
     @Autowired private OrderRepository orderRepository;
     @Autowired private TicketPurChaseLogRepository ticketPurChaseLogRepository;
@@ -135,6 +140,7 @@ class PaymentFlowIntegrationTest {
 
     private Member member;
     private Long performanceId;
+    private Long seasonId;
     private Long ticketDateId;
     private Long orderId;
     private String paymentKey;
@@ -165,6 +171,7 @@ class PaymentFlowIntegrationTest {
             orderRepository.deleteById(orderId);
         }
         if (ticketDateId != null) ticketDateRepository.deleteById(ticketDateId);
+        if (seasonId != null) seasonRepository.deleteById(seasonId);
         if (performanceId != null) performanceRepository.deleteById(performanceId);
         if (member != null) memberRepository.deleteById(member.getId());
     }
@@ -417,12 +424,20 @@ class PaymentFlowIntegrationTest {
                 .area(Area.SEOUL.getKoreanName())
                 .isOpenRun(false)
                 .build();
-        performance.updateTicketAmount(10L);
         performance = performanceRepository.save(performance);
         performanceId = performance.getId();
 
-        TicketDate ticketDate = ticketDateRepository.save(TicketDate.builder()
+        // 재고 복원 상한은 회차가 속한 시즌의 좌석 수다.
+        PerformanceSeason season = seasonRepository.save(PerformanceSeason.builder()
                 .performance(performance)
+                .seasonNo(1)
+                .startDate(performance.getStart_date())
+                .amount(10L)
+                .build());
+        seasonId = season.getId();
+
+        TicketDate ticketDate = ticketDateRepository.save(TicketDate.builder()
+                .season(season)
                 .enableDate(LocalDateTime.now().plusDays(30))
                 .amountLeft(STOCK_AFTER_PURCHASE)
                 .build());

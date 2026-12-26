@@ -612,7 +612,7 @@ class OrderAdvanceRepositoryImplTest {
         void discountAmount_recordedOrExplicitlyZero() {
             Discount discount = persistDiscount(performance, DiscountType.PERCENT, "20");
             Order discounted = persistOrderWithDiscount(member, ticketDate, TicketOrderStatus.SUCCESS, discount);
-            persistPurchaseLog(discounted, ticketInfoNormal, 1L);  // 10_000
+            persistPurchaseLog(discounted, ticketInfoNormal, 1L).recordDiscount(discount, 2_000L);  // 10_000
             discounted.recordDiscountAmount(2_000L);
 
             Order plain = persistOrder(member, ticketDate, TicketOrderStatus.SUCCESS);
@@ -633,6 +633,118 @@ class OrderAdvanceRepositoryImplTest {
             assertThat(plainDto.getDiscountAmount()).isEqualTo(0L);
             assertThat(discountedDto.getDiscountName()).isEqualTo("테스트 할인");
             assertThat(plainDto.getDiscountName()).isNull();
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════
+    //  티켓마다 다른 할인이 섞인 주문(v3 구매) 조회
+    // ════════════════════════════════════════════════════════════════════
+
+    @Nested
+    @DisplayName("할인이 섞인 주문 — 주문 단위 할인 종류·값은 null이어도 할인 금액은 0보다 크다")
+    class MixedDiscountOrder {
+
+        private Order mixed;
+
+        @BeforeEach
+        void persistMixedOrder() {
+            Discount percent = persistDiscount(performance, DiscountType.PERCENT, "10");
+            Discount fixed = persistDiscount(performance, DiscountType.FIXED, "3000");
+            mixed = persistOrder(member, ticketDate, TicketOrderStatus.SUCCESS);
+            mixed.applyDiscountSnapshots(List.of(percent, fixed));
+            mixed.recordPaidAmount(33_000L);     // 정가 40,000 - (1,000 + 6,000)
+            mixed.recordDiscountAmount(7_000L);
+            persistPurchaseLog(mixed, ticketInfoNormal, 1L).recordDiscount(percent, 1_000L);
+            persistPurchaseLog(mixed, ticketInfoNormal, 2L).recordDiscount(fixed, 6_000L);
+            persistPurchaseLog(mixed, ticketInfoNormal, 1L).recordDiscount(null, 0L);
+            em.flush();
+            em.clear();
+        }
+
+        private void assertMixed(OrderListDto dto) {
+            assertThat(dto.getDiscountType()).isNull();
+            assertThat(dto.getDiscountValue()).isNull();
+            assertThat(dto.getDiscountName()).isEqualTo("테스트 할인, 테스트 할인");
+            assertThat(dto.getDiscountAmount()).isEqualTo(7_000L);
+            assertThat(dto.getFinalPaymentAmount()).isEqualTo(33_000L);
+            assertThat(dto.getTicketInfoDtosList())
+                    .extracting(TicketInfoDtos::getCount, TicketInfoDtos::getDiscountType, TicketInfoDtos::getDiscountValue,
+                            TicketInfoDtos::getDiscountName, TicketInfoDtos::getDiscountAmount)
+                    .containsExactlyInAnyOrder(
+                            org.assertj.core.groups.Tuple.tuple(1L, DiscountType.PERCENT, "10", "테스트 할인", 1_000L),
+                            org.assertj.core.groups.Tuple.tuple(2L, DiscountType.FIXED, "3000", "테스트 할인", 6_000L),
+                            org.assertj.core.groups.Tuple.tuple(1L, null, null, null, 0L));
+        }
+
+        @Test
+        @DisplayName("주문 목록 — 줄별 할인이 티켓 항목마다 내려간다")
+        void orderList() {
+            List<OrderListDto> orders = orderAdvanceRepository
+                    .getOrderList(member, 0L, OrderListFilter.SUCCESS).getOrderListDtoList();
+
+            assertThat(orders).singleElement().satisfies(this::assertMixed);
+        }
+
+        @Test
+        @DisplayName("주문 단건 — 목록과 같은 값이 내려간다")
+        void orderDetail() {
+            assertMixed(orderAdvanceRepository.getOrderByPaymentId(member, mixed.getPaymentKey()).orElseThrow());
+        }
+
+        @Test
+        @DisplayName("주문 단위 할인명 — 목록·단건 모두 구매 로그 id 순으로 잇고, 같은 할인을 쓴 행은 한 번만 넣는다")
+        void discountName_joinedInLogIdOrderWithoutDuplicates() {
+            Discount early = persistDiscount(performance, DiscountType.FIXED, "3000");
+            early.update("조기 예매", DiscountType.FIXED, "3000");
+            Discount student = persistDiscount(performance, DiscountType.PERCENT, "10");
+            student.update("학생", DiscountType.PERCENT, "10");
+            Order order = persistOrder(member, ticketDate, TicketOrderStatus.SUCCESS);
+            TicketPurChaseLog first = persistPurchaseLog(order, ticketInfoNormal, 1L);
+            first.recordDiscount(early, 3_000L);
+            persistPurchaseLog(order, ticketInfoNormal, 1L).recordDiscount(student, 1_000L);
+            persistPurchaseLog(order, ticketInfoNormal, 1L).recordDiscount(early, 3_000L);
+            Object firstLogId = em.getId(first);
+            em.flush();
+            em.clear();
+            // 첫 행을 다시 써서 물리적 저장 순서를 맨 뒤로 보낸다 — 정렬이 없으면 "학생"이 먼저 나온다.
+            em.getEntityManager().createNativeQuery("UPDATE ticket_pur_chase_log SET count = count WHERE id = ?1")
+                    .setParameter(1, firstLogId).executeUpdate();
+
+            OrderListDto listed = orderAdvanceRepository.getOrderList(member, 0L, OrderListFilter.SUCCESS)
+                    .getOrderListDtoList().stream()
+                    .filter(d -> d.getOrderId().equals(order.getOrderId())).findFirst().orElseThrow();
+            OrderListDto detail = orderAdvanceRepository.getOrderByPaymentId(member, order.getPaymentKey()).orElseThrow();
+
+            assertThat(listed.getDiscountName()).isEqualTo("조기 예매, 학생");
+            assertThat(detail.getDiscountName()).isEqualTo("조기 예매, 학생");
+        }
+
+        @Test
+        @DisplayName("창작자 예매 목록 — 구매 로그가 여러 행이어도 주문당 한 행이고 할인 금액은 그대로다")
+        void creatorReservationRows() {
+            assertThat(orderAdvanceRepository.getReservationRows(performanceId, ticketDate.getId(), 0L, null).reservations)
+                    .singleElement()
+                    .satisfies(row -> {
+                        assertThat(row.getOrderId()).isEqualTo(mixed.getOrderId());
+                        assertThat(row.getTicketCount()).isEqualTo(4L);
+                        assertThat(row.getDiscountType()).isNull();
+                        assertThat(row.getDiscountValue()).isNull();
+                        assertThat(row.getDiscountAmount()).isEqualTo(7_000L);
+                    });
+        }
+
+        @Test
+        @DisplayName("줄별 할인 기록이 없는 과거 주문 — 티켓 항목의 할인 금액은 0이 아니라 null이다")
+        void legacyLog_discountAmountIsNull() {
+            Order legacy = persistOrder(member, ticketDate, TicketOrderStatus.SUCCESS);
+            persistPurchaseLog(legacy, ticketInfoNormal, 1L);
+            em.flush();
+            em.clear();
+
+            OrderListDto dto = orderAdvanceRepository.getOrderByPaymentId(member, legacy.getPaymentKey()).orElseThrow();
+
+            assertThat(dto.getTicketInfoDtosList()).singleElement()
+                    .satisfies(info -> assertThat(info.getDiscountAmount()).isNull());
         }
     }
 
@@ -722,7 +834,7 @@ class OrderAdvanceRepositoryImplTest {
         @Test
         @DisplayName("FIXED 할인 + 티켓 2매 → totalCount가 반영된 실제 결제 금액(paidAmount)이 그대로 집계된다")
         void fixedDiscountWithMultipleTickets_usesActualPaidAmount() {
-            // TicketOrderTransactionService.applyDiscount: FIXED는 value * totalCount를 차감한다.
+            // TicketDiscountPolicy: FIXED는 그 할인을 고른 줄의 매수만큼 장당 차감한다.
             // 원가 20_000(10_000 * 2매)에서 FIXED 3000 할인 → 20_000 - 3000*2 = 14_000이 실제 결제 금액.
             // (예전에는 통계 쿼리가 unitPrice*count 합계에 discountValue를 수량 곱셈 없이 재적용해
             //  17_000으로 잘못 집계되는 문제가 있었다.)
@@ -1162,7 +1274,7 @@ class OrderAdvanceRepositoryImplTest {
         }
 
         @Test
-        @DisplayName("주문이 없는 회차 → sold = 0, capacity = perf.ticketAmount, occupancyRate = 0")
+        @DisplayName("주문이 없는 회차 → sold = 0, capacity = 시즌 좌석 수, occupancyRate = 0")
         void noOrders_soldZero() {
             em.flush();
             em.clear();
@@ -1245,7 +1357,6 @@ class OrderAdvanceRepositoryImplTest {
                 .area("서울특별시")
                 .member(creatorMember)
                 .build();
-        perf.updateTicketAmount(100L);
         return em.persist(perf);
     }
 
@@ -1259,22 +1370,21 @@ class OrderAdvanceRepositoryImplTest {
                 .startDate(performance.getStart_date())
                 .endDate(performance.getEnd_date())
                 .ticketOpenDate(performance.getTicketOpenDate())
-                .amount(performance.getTicketAmount())
+                .amount(100L)
                 .build()));
     }
 
     private TicketDate persistTicketDate(Performance performance, LocalDateTime enableDate) {
         return em.persist(TicketDate.builder()
-                .performance(performance)
                 .season(seasonOf(performance))
                 .enableDate(enableDate)
                 .amountLeft(50L)
                 .build());
     }
 
-    private TicketInfo persistTicketInfo(Performance performance, TicketType type, Long price) {
+    private TicketInfo persistTicketInfo(Performance performance, String type, Long price) {
         return em.persist(TicketInfo.builder()
-                .performance(performance)
+                .season(seasonOf(performance))
                 .ticketType(type)
                 .price(price)
                 .build());
@@ -1308,7 +1418,6 @@ class OrderAdvanceRepositoryImplTest {
                 .isOpenRun(isOpenRun)
                 .end_date(endDate)
                 .build();
-        perf.updateTicketAmount(100L);
         return em.persist(perf);
     }
 
@@ -1336,7 +1445,7 @@ class OrderAdvanceRepositoryImplTest {
 
     private Discount persistDiscount(Performance performance, DiscountType type, String value) {
         return em.persist(Discount.builder()
-                .performance(performance)
+                .season(seasonOf(performance))
                 .discountName("테스트 할인")
                 .discountType(type)
                 .discountValue(value)
@@ -1352,7 +1461,7 @@ class OrderAdvanceRepositoryImplTest {
                 .performance(performance)
                 .ticketOrderStatus(status)
                 .build());
-        order.applyDiscountSnapshot(discount.getDiscountType(), discount.getDiscountValue(), discount.getDiscountName());
+        order.applyDiscountSnapshot(discount.getDiscountType(), discount.getDiscountValue());
         return order;
     }
 }

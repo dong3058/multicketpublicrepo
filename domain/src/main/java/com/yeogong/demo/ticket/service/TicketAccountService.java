@@ -30,6 +30,7 @@ import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -102,7 +103,7 @@ public class TicketAccountService {
     public TicketAccountResponse getTicketAccount(Performance performance, Long seasonId) {
         Long performanceId = performance.getId();
         List<PerformanceSeason> seasons = findSeasons(performanceId);
-        // 활성 시즌에 티켓이 없어도 다른 시즌에는 있을 수 있으므로, 공연의 비정규화 좌석 수가 아니라 시즌 전체로 판단한다.
+        // 활성 시즌에 티켓이 없어도 다른 시즌에는 있을 수 있으므로, 활성 시즌의 좌석 수가 아니라 시즌 전체로 판단한다.
         if (seasons.stream().allMatch(s -> s.getAmount() == null)) {
             return TicketAccountResponse.of(performanceId);
         }
@@ -168,6 +169,19 @@ public class TicketAccountService {
     @Transactional(readOnly = true)
     public List<PerformanceSeason> findSeasons(Long performanceId) {
         return seasonPort.findByPerformanceIdAndDeletedFalseOrderBySeasonNoAsc(performanceId);
+    }
+
+    /**
+     * 공연에 저장된 활성 시즌(currentSeasonId)의 총 좌석 수. 시즌이 없는 공연(KOPIS 등)이나 티켓 정보가 없는 시즌은 null.
+     * 삭제된 공연은 시즌도 함께 삭제 표시되지만, 관리자 상세·KOPIS 전송은 그 공연의 좌석 수도 보여야 해 삭제 여부를 거르지 않는다.
+     */
+    @Transactional(readOnly = true)
+    public Long findCurrentSeasonAmount(Performance performance) {
+        return Optional.ofNullable(performance)
+                .map(Performance::getCurrentSeasonId)
+                .flatMap(seasonPort::findById)
+                .map(PerformanceSeason::getAmount)
+                .orElse(null);
     }
 
     /**

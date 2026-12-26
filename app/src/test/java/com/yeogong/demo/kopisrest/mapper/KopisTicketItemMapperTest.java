@@ -13,7 +13,9 @@ import com.yeogong.demo.payment.entity.Order;
 import com.yeogong.demo.payment.entity.ReservationChannel;
 import com.yeogong.demo.payment.entity.TicketOrderStatus;
 import com.yeogong.demo.performance.Performance;
+import com.yeogong.demo.ticket.DiscountType;
 import com.yeogong.demo.ticket.TicketType;
+import com.yeogong.demo.ticket.entity.Discount;
 import com.yeogong.demo.ticket.entity.TicketPurChaseLog;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,7 +45,7 @@ class KopisTicketItemMapperTest {
         TicketPurChaseLog log = TicketPurChaseLog.builder()
                 .order(order).unitPrice(9_000L).ticketType(TicketType.NORMAL).count(2L).build();
 
-        TicketListItem item = mapper.toTicketListItem(order, log, "42-1", 8_500L, "1");
+        TicketListItem item = mapper.toTicketListItem(order, log, "42-1", 8_500L, "1", null);
 
         assertThat(item.getNtssOrCancl()).isEqualTo("1");
         assertThat(item.getNtssDt()).isEqualTo("2026-03-10 13:30:00"); // paidAt
@@ -74,7 +76,7 @@ class KopisTicketItemMapperTest {
                 .order(order).unitPrice(12_000L).ticketType(TicketType.NORMAL).count(1L).build();
         log.updateCount(0L); // 취소 확정 시 재고 복원을 위해 0으로 리셋된 상태(originalCount는 그대로 1)
 
-        TicketListItem item = mapper.toTicketListItem(order, log, "7-1", 12_000L, "2");
+        TicketListItem item = mapper.toTicketListItem(order, log, "7-1", 12_000L, "2", null);
 
         assertThat(item.getNtssOrCancl()).isEqualTo("2");
         assertThat(item.getNtssDt()).isEqualTo("2026-03-10 09:15:00"); // cancelAt
@@ -96,7 +98,7 @@ class KopisTicketItemMapperTest {
         TicketPurChaseLog log = TicketPurChaseLog.builder()
                 .order(order).unitPrice(0L).ticketType(TicketType.NORMAL).count(1L).build();
 
-        TicketListItem item = mapper.toTicketListItem(order, log, "1-1", 0L, "1");
+        TicketListItem item = mapper.toTicketListItem(order, log, "1-1", 0L, "1", null);
 
         assertThat(item.getMt10Id()).isNotEmpty();
         assertThat(item.getMt13Id()).isEqualTo(item.getMt10Id());
@@ -122,7 +124,7 @@ class KopisTicketItemMapperTest {
         TicketPurChaseLog log = TicketPurChaseLog.builder()
                 .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(1L).build();
 
-        TicketListItem item = mapper.toTicketListItem(order, log, "3-1", 10_000L, "1");
+        TicketListItem item = mapper.toTicketListItem(order, log, "3-1", 10_000L, "1", null);
 
         assertThat(item.getPrfPdFrom()).isEqualTo("20260215");
         assertThat(item.getPrfPdTo()).isEqualTo("99991231");
@@ -142,7 +144,7 @@ class KopisTicketItemMapperTest {
         TicketPurChaseLog log = TicketPurChaseLog.builder()
                 .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(1L).build();
 
-        TicketListItem item = mapper.toTicketListItem(order, log, "4-1", 10_000L, "1");
+        TicketListItem item = mapper.toTicketListItem(order, log, "4-1", 10_000L, "1", null);
 
         assertThat(item.getPrfPdFrom()).isEqualTo("20260301");
         assertThat(item.getPrfPdTo()).isEqualTo("20260531");
@@ -208,6 +210,41 @@ class KopisTicketItemMapperTest {
         assertThat(emptyItem.getVisitPrf()).isEqualTo("N");
     }
 
+    @Test
+    @DisplayName("seatReservat은 넘겨받은 좌석 수를 그대로 보내고, 좌석 수가 없으면 0으로 보낸다")
+    void toTicketListItem_seatReservat_usesGivenSeatCount() {
+        Order order = order(member(Gender.MALE, 1990), performance(), TicketOrderStatus.SUCCESS);
+        ReflectionTestUtils.setField(order, "orderId", 5L);
+        ReflectionTestUtils.setField(order, "paidAt", LocalDateTime.of(2026, 3, 10, 12, 0));
+        TicketPurChaseLog log = TicketPurChaseLog.builder()
+                .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(1L).build();
+
+        assertThat(mapper.toTicketListItem(order, log, "5-1", 10_000L, "1", 150L).getSeatReservat()).isEqualTo("150");
+        assertThat(mapper.toTicketListItem(order, log, "5-1", 10_000L, "1", null).getSeatReservat()).isEqualTo("0");
+    }
+
+    @Test
+    @DisplayName("할인명은 티켓이 속한 구매 로그의 것만 쓰고, 로그에 할인명이 없으면 미적용으로 보낸다")
+    void toTicketListItem_discountName_fromPurchaseLogOnly() {
+        Order order = order(member(Gender.MALE, 1990), performance(), TicketOrderStatus.SUCCESS);
+        ReflectionTestUtils.setField(order, "orderId", 11L);
+        ReflectionTestUtils.setField(order, "paidAt", LocalDateTime.of(2026, 3, 10, 12, 0));
+        TicketPurChaseLog student = TicketPurChaseLog.builder()
+                .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(1L).build();
+        student.recordDiscount(Discount.builder()
+                .discountName("학생").discountType(DiscountType.PERCENT).discountValue("10").build(), 1_000L);
+        TicketPurChaseLog early = TicketPurChaseLog.builder()
+                .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(1L).build();
+        early.recordDiscount(Discount.builder()
+                .discountName("조기 예매").discountType(DiscountType.FIXED).discountValue("3000").build(), 3_000L);
+        TicketPurChaseLog unrecorded = TicketPurChaseLog.builder()
+                .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(1L).build();
+
+        assertThat(mapper.toTicketListItem(order, student, "11-1", 9_000L, "1", null).getDscntKndNm()).isEqualTo("학생");
+        assertThat(mapper.toTicketListItem(order, early, "11-2", 7_000L, "1", null).getDscntKndNm()).isEqualTo("조기 예매");
+        assertThat(mapper.toTicketListItem(order, unrecorded, "11-3", 9_000L, "1", null).getDscntKndNm()).isEqualTo("미적용");
+    }
+
     private TicketListItem mapOnce(Performance performance, ReservationChannel channel) {
         Order order = order(member(Gender.MALE, 1990), performance, TicketOrderStatus.SUCCESS);
         ReflectionTestUtils.setField(order, "orderId", 9L);
@@ -215,7 +252,7 @@ class KopisTicketItemMapperTest {
         order.recordReservationChannel(channel);
         TicketPurChaseLog log = TicketPurChaseLog.builder()
                 .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(1L).build();
-        return mapper.toTicketListItem(order, log, "9-1", 10_000L, "1");
+        return mapper.toTicketListItem(order, log, "9-1", 10_000L, "1", null);
     }
 
     private Member member(Gender gender, Integer year) {

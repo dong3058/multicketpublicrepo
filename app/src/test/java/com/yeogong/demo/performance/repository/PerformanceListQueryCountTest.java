@@ -4,6 +4,7 @@ import com.yeogong.demo.block.repository.BlockRepositoryAdvance;
 import com.yeogong.demo.config.infra.JpaConfig;
 import com.yeogong.demo.favorite.repository.FavoriteRepositoryAdvance;
 import com.yeogong.demo.genre.GenreEntity;
+import com.yeogong.demo.genre.GenreRepository;
 import com.yeogong.demo.genre.GenreType;
 import com.yeogong.demo.performance.CrewInfo;
 import com.yeogong.demo.performance.Performance;
@@ -52,6 +53,7 @@ class PerformanceListQueryCountTest {
     @Autowired private TestEntityManager em;
     @Autowired private AdvancePerformanceRepository repository;
     @Autowired private EntityManagerFactory emf;
+    @Autowired private GenreRepository genreRepository;
 
     private final Map<GenreType, GenreEntity> genres = new EnumMap<>(GenreType.class);
     private Statistics stats;
@@ -174,7 +176,10 @@ class PerformanceListQueryCountTest {
         assertThat(result).allSatisfy(dto -> assertThat(dto.getGenres()).contains(GenreType.PLAY));
     }
 
+    // Genre는 다른 테스트 클래스·GenreInitializer와 공유하는 고정 카탈로그라, 무조건 persist하면
+    // 같은 genre_type을 먼저 만든 쪽과 유니크 제약 충돌이 난다 — 있으면 재사용한다.
     private GenreEntity genre(GenreType type) {
-        return genres.computeIfAbsent(type, t -> em.persist(GenreEntity.of(t)));
+        return genres.computeIfAbsent(type,
+                t -> genreRepository.findByGenreType(t).orElseGet(() -> em.persist(GenreEntity.of(t))));
     }
 }

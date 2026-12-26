@@ -163,13 +163,14 @@ class CreatorDataIntegrityTest {
         }
 
         @Test
-        @DisplayName("헤더 컬럼 수는 15개(14개 쉼표) — 입점사·주문상품 컬럼은 ticketDateId로 이미 특정되어 제거됨, " +
-                "수수료 컬럼은 수수료율·수수료 두 칸")
-        void header_has15Columns() {
+        @DisplayName("헤더 컬럼 수는 16개(15개 쉼표) — 입점사·주문상품 컬럼은 ticketDateId로 이미 특정되어 제거됨, " +
+                "수수료 컬럼은 수수료율·수수료 두 칸, 마지막은 할인명")
+        void header_has16Columns() {
             String csv = csvString(List.of());
             String[] headerCols = cols(csv, 0);
 
-            assertThat(headerCols).hasSize(15);
+            assertThat(headerCols).hasSize(16);
+            assertThat(headerCols[15]).isEqualTo("할인명");
         }
 
         @Test

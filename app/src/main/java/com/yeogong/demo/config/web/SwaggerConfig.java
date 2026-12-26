@@ -68,6 +68,15 @@ public class SwaggerConfig {
                 .build();
     }
 
+    /** "v3" 그룹 — v2와 같은 방식으로, {@code /api/v3}로 분기한 breaking 변경만 모아둔다. */
+    @Bean
+    public GroupedOpenApi v3Api() {
+        return GroupedOpenApi.builder()
+                .group("v3")
+                .pathsToMatch("/api/v3/**")
+                .build();
+    }
+
     @Bean
     public OpenAPI openAPI() {
         return new OpenAPI()

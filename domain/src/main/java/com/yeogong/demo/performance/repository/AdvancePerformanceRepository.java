@@ -30,6 +30,7 @@ import com.yeogong.demo.performance.dto.reponse.ImminentPerformanceResponse;
 import com.yeogong.demo.performance.dto.reponse.MainBannerPerformanceDto;
 import com.yeogong.demo.performance.dto.reponse.PerformanceListDto;
 import com.yeogong.demo.performance.dto.reponse.ResponsePerformanceDto;
+import com.yeogong.demo.performance.entity.QPerformanceSeason;
 import com.yeogong.demo.performance.dto.Region;
 import com.yeogong.demo.performance.dto.request.PerformancePageRequest;
 import com.yeogong.demo.ticket.dto.TicketDateRow;
@@ -90,11 +91,12 @@ public class AdvancePerformanceRepository {
      * 공개 상세 화면용 — {@link #isVisible}과 같은 노출 조건으로 공연을 찾으면서 삭제되지 않은 회차를 LEFT JOIN해
      * 한 번에 읽는다(예전에는 노출 여부 확인과 회차 조회가 SQL 2번, 커넥션 획득도 2번이었다). 로그인 회원이면
      * 즐겨찾기도 같은 쿼리에 LEFT JOIN해 별도 즐겨찾기 조회를 없앤다({@link #favoriteJoinCondition}).
-     * 결과 행이 없으면 보여 줄 수 없는 공연이라 empty, 회차가 없는 공연은 회차 컬럼이 null인 행 하나라 빈 목록이다.
-     * 회차 순서는 예전 {@code findByPerformanceIdAndDeletedFalseOrderByEnableDateDesc}와 같다.
+     * 결과 행이 없으면 보여 줄 수 없는 공연이라 empty, 회차가 없는 공연·시즌은 회차 컬럼이 null인 행이라 걸러 낸다.
+     * 회차 순서는 {@code TicketDatePort.findByPerformanceIdAndDeletedFalseOrderByEnableDateDesc}와 같다.
      */
     public Optional<PerformanceDetailLiveRows> findVisibleDetailLiveRows(Long id, Long memberId) {
         QFavorite fav = QFavorite.favorite;
+        QPerformanceSeason season = QPerformanceSeason.performanceSeason;
         boolean withFavorite = memberId != null;
         com.querydsl.jpa.impl.JPAQuery<Tuple> query = withFavorite
                 ? jpaQueryFactory.select(ticketDate.id, ticketDate.season.id, ticketDate.enableDate, ticketDate.amountLeft, fav.id)
@@ -103,7 +105,8 @@ public class AdvancePerformanceRepository {
                 : jpaQueryFactory.select(ticketDate.id, ticketDate.season.id, ticketDate.enableDate, ticketDate.amountLeft)
                         .from(performance);
         List<Tuple> rows = query
-                .leftJoin(ticketDate).on(ticketDate.performance.eq(performance)
+                .leftJoin(season).on(season.performance.eq(performance))
+                .leftJoin(ticketDate).on(ticketDate.season.eq(season)
                         .and(ticketDate.deleted.isFalse()))
                 .where(performance.id.eq(id)
                         .and(performance.deleted.isFalse())

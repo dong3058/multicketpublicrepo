@@ -15,19 +15,18 @@ import java.util.List;
 public class TicketInfoJdbcRepository {
 
     private static final String BULK_INSERT_SQL =
-            "INSERT INTO ticket_info (performance_id, season_id, ticket_type, price, deleted) VALUES (?, ?, ?, ?, false)";
+            "INSERT INTO ticket_info (season_id, ticket_type, price, deleted) VALUES (?, ?, ?, false)";
 
     private final JdbcTemplate jdbcTemplate;
 
-    public void bulkInsert(Long performanceId, Long seasonId, List<TicketInfoRequest> ticketInfos) {
+    public void bulkInsert(Long seasonId, List<TicketInfoRequest> ticketInfos) {
         jdbcTemplate.batchUpdate(BULK_INSERT_SQL, new BatchPreparedStatementSetter() {
             @Override
             public void setValues(PreparedStatement ps, int i) throws SQLException {
                 TicketInfoRequest req = ticketInfos.get(i);
-                ps.setLong(1, performanceId);
-                ps.setLong(2, seasonId);
-                ps.setString(3, req.getTicketType().name());
-                ps.setLong(4, req.getPrice());
+                ps.setLong(1, seasonId);
+                ps.setString(2, req.getTicketType());
+                ps.setLong(3, req.getPrice());
             }
 
             @Override

@@ -1,6 +1,5 @@
 package com.yeogong.demo.ticket.dto;
 
-import com.yeogong.demo.ticket.TicketType;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -14,5 +13,5 @@ public class CreateTicketAccountRequest {
     private Long amount;
     private LocalDateTime enableDate;
     private Long price;
-    private TicketType seatType;
+    private String seatType;
 }

@@ -1,6 +1,7 @@
 package com.yeogong.demo.member;
 
 import org.springframework.test.context.ActiveProfiles;
+import com.yeogong.demo.performance.entity.SeasonFixture;
 import com.yeogong.demo.block.Block;
 import com.yeogong.demo.consent.adapter.ConsentPersistenceAdapter;
 import com.yeogong.demo.creator.draft.adapter.PerformanceDraftPersistenceAdapter;
@@ -127,7 +128,7 @@ class MemberWithdrawalIntegrationTest {
         creator = persistMember("creator@test.com", "창작자", MemberStatus.COMPLETE);
         performance = persistPerformance(creator);
         ticketDate = em.persist(TicketDate.builder()
-                .performance(performance)
+                .season(SeasonFixture.persistFirst(em.getEntityManager(), performance))
                 .enableDate(LocalDateTime.now().plusDays(7))
                 .amountLeft(50L)
                 .build());
@@ -383,7 +384,6 @@ class MemberWithdrawalIntegrationTest {
                 .area("서울특별시")
                 .member(owner)
                 .build();
-        perf.updateTicketAmount(100L);
         return em.persist(perf);
     }
 

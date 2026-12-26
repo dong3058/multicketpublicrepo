@@ -77,9 +77,9 @@ public class Performance extends BaseTime {
     private String precautions;
     private Integer maxReservationPerPerson;
 
-    // start_date/ticketOpenDate/end_date/price/ticketAmount는 활성 시즌(currentSeasonId) 값을 비정규화한 것이다 —
-    // 목록·검색이 시즌을 조인하지 않게 하려고 둔다. 갱신은 PerformanceSeasonService.syncPerformanceSummary.
-    private Long ticketAmount;
+    // start_date/ticketOpenDate/end_date/price는 활성 시즌(currentSeasonId) 값을 비정규화한 것이다 — 목록·검색이 시즌을
+    // 조인하지 않게 하려고 둔다. 갱신은 PerformanceSeasonService.syncPerformanceSummary. 좌석 수는 목록·검색이 쓰지 않아
+    // 여기 두지 않고 시즌(PerformanceSeason.amount)에서 읽는다.
 
     // 활성(대표) 시즌 id. 시즌 경계는 시간이 지나며 저절로 넘어가므로, 공개 상세 조회가 실제 활성 시즌과 이 값이 다르면
     // 비정규화 값을 다시 맞춘다(PerformanceSeasonService.refreshCurrentSeason). FK는 두지 않는다 — 조회용 값이다.
@@ -344,10 +344,6 @@ public class Performance extends BaseTime {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
-    }
-
-    public void updateTicketAmount(Long amount) {
-        this.ticketAmount = amount;
     }
 
     public void updatePrice(Long price) {

@@ -82,7 +82,8 @@ public class AdminService {
         Performance performance = performancePort.findPerformanceById(performanceId);
         TicketAccountResponse ticketAccount = ticketAccountService.getTicketAccount(performance, seasonId);
         List<TicketDateDto> ticketDates = ticketAccountService.getTicketDatesByPerformanceId(performanceId, null, seasonId);
-        return AdminPerformanceDetailResponse.of(performance, ticketAccount, ticketDates);
+        return AdminPerformanceDetailResponse.of(performance, ticketAccount, ticketDates,
+                ticketAccountService.findCurrentSeasonAmount(performance));
     }
 
     // v2(지역이 region) — #138, api-versioning 스킬 참고. v1 getPerformanceDetail은 1.0.0
@@ -92,7 +93,8 @@ public class AdminService {
         Performance performance = performancePort.findPerformanceById(performanceId);
         TicketAccountResponse ticketAccount = ticketAccountService.getTicketAccountByPerformanceId(performanceId);
         List<TicketDateDto> ticketDates = ticketAccountService.getTicketDatesByPerformanceId(performanceId);
-        return AdminPerformanceDetailResponseV2.of(performance, ticketAccount, ticketDates);
+        return AdminPerformanceDetailResponseV2.of(performance, ticketAccount, ticketDates,
+                ticketAccountService.findCurrentSeasonAmount(performance));
     }
 
     /**

@@ -86,6 +86,12 @@ class RateLimitPolicyTest {
     }
 
     @Test
+    @DisplayName("POST /api/v3/ticket/purchase → v1과 같은 TICKET_PURCHASE (전역 버킷을 함께 쓴다)")
+    void ticketPurchaseV3_sharesGlobalPolicyWithV1() {
+        assertThat(resolve("POST", "/api/v3/ticket/purchase")).contains(RateLimitPolicy.TICKET_PURCHASE);
+    }
+
+    @Test
     @DisplayName("GET /ticket/purchase → 매칭 안 됨 (TICKET_PURCHASE는 POST 전용)")
     void ticketPurchase_wrongMethod_doesNotMatch() {
         assertThat(resolve("GET", "/api/v1/ticket/purchase")).isEmpty();

@@ -85,6 +85,10 @@ public class PerformanceSeasonService {
         boolean hasTickets = enableDates != null && !enableDates.isEmpty()
                 && ticketInfos != null && !ticketInfos.isEmpty();
 
+        if (hasTickets) {
+            ticketInfos.forEach(ti -> TicketInfo.validateType(ti.getTicketType()));
+        }
+
         PerformanceSeason season = seasonPort.save(PerformanceSeason.builder()
                 .performance(performance)
                 .seasonNo(seasonNo)
@@ -95,9 +99,9 @@ public class PerformanceSeasonService {
                 .build());
 
         if (hasTickets) {
-            ticketInfoPort.bulkInsert(performance.getId(), season.getId(), ticketInfos);
-            ticketDatePort.bulkInsert(performance.getId(), season.getId(), enableDates, amount);
-            saveDiscounts(performance, season, discounts, minPrice(ticketInfos));
+            ticketInfoPort.bulkInsert(season.getId(), ticketInfos);
+            ticketDatePort.bulkInsert(season.getId(), enableDates, amount);
+            saveDiscounts(season, discounts, minPrice(ticketInfos));
         }
         return season;
     }
@@ -159,7 +163,7 @@ public class PerformanceSeasonService {
      * 종료일은 남은 회차로 다시 계산한다.
      */
     @Transactional
-    public void applySeasonDiff(Performance performance, PerformanceSeason previous, PerformanceSeason season,
+    public void applySeasonDiff(PerformanceSeason previous, PerformanceSeason season,
                                 Long amount, List<TicketDateUpdateRequest> ticketDates,
                                 List<TicketInfoUpdateRequest> ticketInfos, List<DiscountUpdateRequest> discounts,
                                 LocalDateTime now) {
@@ -174,9 +178,9 @@ public class PerformanceSeasonService {
             season.updateAmount(amount);
         }
 
-        if (ticketInfos != null) applyTicketInfoDiff(performance, season, ticketInfos);
-        if (ticketDates != null) applyTicketDateDiff(performance, season, ticketDates, now);
-        if (discounts != null) applyDiscountDiff(performance, season, discounts);
+        if (ticketInfos != null) applyTicketInfoDiff(season, ticketInfos);
+        if (ticketDates != null) applyTicketDateDiff(season, ticketDates, now);
+        if (discounts != null) applyDiscountDiff(season, discounts);
 
         List<LocalDateTime> activeDates = ticketDatePort
                 .findBySeasonIdAndDeletedFalseOrderByEnableDateDesc(season.getId()).stream()
@@ -191,7 +195,7 @@ public class PerformanceSeasonService {
         season.updateSchedule(minDate(activeDates), maxDate(activeDates), season.getTicketOpenDate());
     }
 
-    private void applyTicketDateDiff(Performance performance, PerformanceSeason season,
+    private void applyTicketDateDiff(PerformanceSeason season,
                                      List<TicketDateUpdateRequest> requests, LocalDateTime now) {
         for (TicketDateUpdateRequest req : requests) {
             if (req.getTicketDateId() == null) {
@@ -200,7 +204,6 @@ public class PerformanceSeasonService {
                 if (season.getAmount() == null)
                     throw new IllegalArgumentException("회차를 추가하려면 좌석 수(amount)가 필요합니다.");
                 ticketDatePort.save(TicketDate.builder()
-                        .performance(performance)
                         .season(season)
                         .enableDate(req.getEnableDate())
                         .amountLeft(season.getAmount())
@@ -220,14 +223,13 @@ public class PerformanceSeasonService {
     }
 
     // 판매 가격은 주문의 ticket_purchase_log에 스냅샷으로 남으므로, 티켓 종류의 가격 변경·삭제는 기존 주문에 영향이 없다.
-    private void applyTicketInfoDiff(Performance performance, PerformanceSeason season,
+    private void applyTicketInfoDiff(PerformanceSeason season,
                                      List<TicketInfoUpdateRequest> requests) {
         for (TicketInfoUpdateRequest req : requests) {
             if (req.getTicketInfoId() == null) {
                 if (req.isDeleted()) continue;
                 requireTicketInfo(req);
                 ticketInfoPort.save(TicketInfo.builder()
-                        .performance(performance)
                         .season(season)
                         .ticketType(req.getTicketType())
                         .price(req.getPrice())
@@ -250,13 +252,12 @@ public class PerformanceSeasonService {
     }
 
     // 할인 검증(개수·값)은 반영 후 남은 할인 전체와, 반영 후 시즌 최저가 기준으로 한다.
-    private void applyDiscountDiff(Performance performance, PerformanceSeason season,
+    private void applyDiscountDiff(PerformanceSeason season,
                                    List<DiscountUpdateRequest> requests) {
         for (DiscountUpdateRequest req : requests) {
             if (req.getDiscountId() == null) {
                 if (req.isDeleted()) continue;
                 discountPort.save(Discount.builder()
-                        .performance(performance)
                         .season(season)
                         .discountName(req.getDiscountName())
                         .discountType(req.getDiscountType())
@@ -296,11 +297,12 @@ public class PerformanceSeasonService {
     private static void requireTicketInfo(TicketInfoUpdateRequest req) {
         if (req.getTicketType() == null || req.getPrice() == null)
             throw new IllegalArgumentException("티켓 종류(ticketType)와 가격(price)이 필요합니다.");
+        TicketInfo.validateType(req.getTicketType());
     }
 
     /**
      * 활성(대표) 시즌({@link #resolveCurrent}) 값을 공연에 비정규화한다 — 활성 시즌 id·시작일·예매 가능 일자·종료일·
-     * 최저가·좌석 수. 활성 시즌은 "아직 안 끝난 가장 앞 시즌"이라, 공연 end_date가 지났다는 것은 곧 모든 시즌이 끝났다는
+     * 최저가. 활성 시즌은 "아직 안 끝난 가장 앞 시즌"이라, 공연 end_date가 지났다는 것은 곧 모든 시즌이 끝났다는
      * 뜻이 된다(목록의 종료 필터가 이 값을 그대로 쓸 수 있다).
      * 시즌을 만들거나 고칠 때, 그리고 시간이 지나 활성 시즌이 바뀐 것을 발견했을 때({@link #refreshCurrentSeason}) 호출한다.
      */
@@ -311,7 +313,6 @@ public class PerformanceSeasonService {
         PerformanceSeason current = resolveCurrent(seasons, LocalDateTime.now());
         performance.updateSeasonSchedule(current.getStartDate(), current.getTicketOpenDate(), current.getEndDate());
         performance.updateCurrentSeasonId(current.getId());
-        performance.updateTicketAmount(current.getAmount());
         Long minPrice = currentMinPrice(current.getId());
         if (minPrice != null) performance.updatePrice(minPrice);
     }
@@ -362,8 +363,7 @@ public class PerformanceSeasonService {
 
     // ── helpers ──────────────────────────────────────────────────────────
 
-    private void saveDiscounts(Performance performance, PerformanceSeason season,
-                               List<DiscountRequest> discounts, Long minPrice) {
+    private void saveDiscounts(PerformanceSeason season, List<DiscountRequest> discounts, Long minPrice) {
         if (discounts == null || discounts.isEmpty()) return;
         if (discounts.size() > Discount.MAX_COUNT) {
             throw new IllegalArgumentException("할인은 최대 " + Discount.MAX_COUNT + "개까지 등록할 수 있습니다.");
@@ -374,7 +374,6 @@ public class PerformanceSeasonService {
         });
         discountPort.saveAll(discounts.stream()
                 .map(d -> Discount.builder()
-                        .performance(performance)
                         .season(season)
                         .discountName(d.getDiscountName())
                         .discountType(d.getDiscountType())

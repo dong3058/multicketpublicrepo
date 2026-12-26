@@ -196,7 +196,6 @@ class PendingOrderQueueDbIntegrationTest {
                 .area(Area.SEOUL.getKoreanName())
                 .isOpenRun(false)
                 .build();
-        performance.updateTicketAmount(10L);
         performance = performanceRepository.save(performance);
         performanceId = performance.getId();
 
@@ -211,7 +210,6 @@ class PendingOrderQueueDbIntegrationTest {
         seasonId = season.getId();
 
         TicketDate ticketDate = ticketDateRepository.save(TicketDate.builder()
-                .performance(performance)
                 .season(season)
                 .enableDate(LocalDateTime.now().plusDays(10))
                 .amountLeft(initialStock)

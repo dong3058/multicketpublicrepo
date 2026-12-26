@@ -14,7 +14,7 @@ import java.util.List;
 
 @Getter
 @NoArgsConstructor
-public class TicketPurchaseRequest implements UserLogContext {
+public class TicketPurchaseRequest implements UserLogContext, TicketPurchaseForm {
 
     /** 락 키 및 Redis Hash 키 */
     @NotNull
@@ -57,5 +57,16 @@ public class TicketPurchaseRequest implements UserLogContext {
     @Override
     public Long getRefId() {
         return performanceId;
+    }
+
+    // v1의 할인은 주문 전체에 하나라, 모든 줄에 같은 할인을 건다.
+    @Override
+    public List<TicketPurchaseLine> toPurchaseLines() {
+        if (ticketItems == null) {
+            return List.of();
+        }
+        return ticketItems.stream()
+                .map(item -> new TicketPurchaseLine(item.getTicketType(), item.getCount(), discountId))
+                .toList();
     }
 }

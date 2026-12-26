@@ -9,22 +9,24 @@ import com.yeogong.demo.payment.entity.Order;
 import com.yeogong.demo.payment.entity.OrderMemberSnapshot;
 import com.yeogong.demo.payment.entity.TicketOrderStatus;
 import com.yeogong.demo.performance.Performance;
-import com.yeogong.demo.ticket.DiscountType;
-import com.yeogong.demo.ticket.TicketType;
-import com.yeogong.demo.ticket.dto.TicketPurchaseItem;
+import com.yeogong.demo.ticket.dto.TicketPurchaseLine;
 import com.yeogong.demo.payment.entity.ReservationChannel;
-import com.yeogong.demo.ticket.dto.TicketPurchaseRequest;
+import com.yeogong.demo.ticket.dto.TicketPurchaseForm;
 import com.yeogong.demo.ticket.entity.Discount;
 import com.yeogong.demo.ticket.entity.TicketDate;
 import com.yeogong.demo.ticket.entity.TicketPurChaseLog;
 import com.yeogong.demo.ticket.exception.TicketException;
+import com.yeogong.demo.ticket.policy.TicketDiscountPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Order 생성 + TicketDate 잔여 수량 원자적 차감 + TicketPurChaseLog 기록을 SQL 한 문장({@link OrderStockPort})으로 처리한다.
@@ -48,7 +50,7 @@ public class TicketOrderTransactionService {
             List.of(TicketOrderStatus.PENDING, TicketOrderStatus.SUCCESS);
 
     /**
-     * 회원의 해당 회차 누적 매수가 인당 최대 매수를 넘지 않는지 확인하고, 총액·할인을 계산해 Order와 타입별
+     * 회원의 해당 회차 누적 매수가 인당 최대 매수를 넘지 않는지 확인하고, 총액·할인을 계산해 Order와 줄(티켓 종류·할인)별
      * TicketPurChaseLog를 메모리에서 만든 뒤, 재고 차감과 주문·회원 스냅샷·구매 로그 INSERT를 SQL 한 문장
      * ({@link OrderStockPort#insertOrderDeductingStock})으로 쓴다. 재고가 모자라면(잔여 < 요청) 그 문장이 아무것도 쓰지
      * 않고 예외로 끝난다.
@@ -58,7 +60,7 @@ public class TicketOrderTransactionService {
      * 도는 동안만 잡힌다(k6 부하 테스트: 쓰기를 여러 문장으로 나눠 트랜잭션 끝에 커밋할 때 회차 하나에 초당 약 8건).
      * 앞의 조회(누적 매수·할인)는 각자 자동 커밋으로 읽는다.
      * <p>
-     * 총 차감 수량 = sum(item.count), 총 금액 = sum(price × count).
+     * 총 차감 수량 = sum(item.count), 총 금액 = sum(price × count) − 줄별 할인 금액 합계.
      * <p>
      * 누적 매수 검사는 "조회 후 판단"이라 같은 회원의 요청이 동시에 들어오면 한도를 넘길 수 있다 — 반드시
      * {@link MemberPurchaseLock}을 잡은 채로 호출해야 한다(쓰기 문장이 자동 커밋된 뒤 락이 풀린다,
@@ -70,40 +72,26 @@ public class TicketOrderTransactionService {
      * @throws TicketException 회차 누적 매수가 인당 최대 매수를 넘거나, 재고 부족 시
      */
     public Result createOrderAndDeduct(Member member, TicketDate ticketDate, Performance performance,
-                                       Map<TicketType, Long> unitPrices, TicketPurchaseRequest request,
+                                       Map<String, Long> unitPrices, TicketPurchaseForm request,
                                        ReservationChannel reservationChannel) {
-        List<TicketPurchaseItem> items = request.getTicketItems();
+        List<TicketPurchaseLine> items = request.toPurchaseLines();
         Long ticketDateId = ticketDate.getId();
 
-        long totalCount = items.stream().mapToLong(TicketPurchaseItem::getCount).sum();
+        long totalCount = items.stream().mapToLong(TicketPurchaseLine::count).sum();
 
         validateCumulativeLimit(member, ticketDateId, performance, totalCount);
 
-        long totalPrice = 0;
-        for (TicketPurchaseItem item : items) {
-            totalPrice += unitPrice(unitPrices, item) * item.getCount();
-        }
-        // originalPrice(할인 전 정가 합계)를 미리 남겨둔다 — 할인 적용 후 totalPrice가 덮어써지고 나면
-        // "할인으로 실제 얼마가 빠졌는지"를 다시 알아낼 방법이 없어서다(원가 자체는 Order에 저장하지
-        // 않는다). 할인 미적용 주문도 discountAmount를 0으로 명시 기록해, "할인 없음"과 "이 컬럼이
-        // 생기기 전의 과거 주문(null)"을 구분할 수 있게 한다.
-        long originalPrice = totalPrice;
+        Map<Long, Discount> discounts = loadApplicableDiscounts(items, request.getPerformanceId(), ticketDate);
+        List<TicketDiscountPolicy.TicketLine> lines = items.stream()
+                .map(item -> new TicketDiscountPolicy.TicketLine(
+                        unitPrice(unitPrices, item), item.count(), discounts.get(item.discountId())))
+                .toList();
+        List<Long> lineDiscounts = TicketDiscountPolicy.discountAmounts(lines);
 
-        Discount discount = null;
-        Long discountId = request.getDiscountId();
-        if (discountId != null) {
-            discount = discountPort.findById(discountId)
-                    .orElseThrow(() -> new TicketException("할인 정보를 찾을 수 없습니다."));
-
-            discount.assertApplicableTo(request.getPerformanceId());
-            // 할인도 시즌 단위다 — 다른 시즌의 할인을 이 회차에 쓰지 못하게 막는다.
-            if (discount.getSeason() != null && ticketDate.getSeason() != null
-                    && !discount.getSeason().getId().equals(ticketDate.getSeason().getId())) {
-                throw new TicketException("해당 회차에 적용 가능한 할인이 아닙니다.");
-            }
-
-            totalPrice = applyDiscount(totalPrice, discount, totalCount);
-        }
+        // 할인 금액은 미적용 주문도 0으로 명시 기록해 "할인 없음"과 "이 컬럼이 생기기 전의 과거 주문(null)"을 구분한다.
+        long originalPrice = lines.stream().mapToLong(TicketDiscountPolicy.TicketLine::subtotal).sum();
+        long discountAmount = lineDiscounts.stream().mapToLong(Long::longValue).sum();
+        long totalPrice = originalPrice - discountAmount;
 
         // 유료 주문은 결제 응답(TicketPurchaseResponse)의 구매자 이름/휴대폰으로 PortOne 결제창을 띄우므로
         // 결제하는 회원 본인의 값이 필수다. 본인인증 없이 직접 입력(PATCH /api/member/me)하는 관객이 아직
@@ -123,11 +111,9 @@ public class TicketOrderTransactionService {
                 .build();
         applyBuyerInfo(order, request);
         order.recordReservationChannel(reservationChannel);
-        if (discount != null) {
-            order.applyDiscountSnapshot(discount.getDiscountType(), discount.getDiscountValue(), discount.getDiscountName());
-        }
+        order.applyDiscountSnapshots(discounts.values());
         order.recordPaidAmount(totalPrice);
-        order.recordDiscountAmount(originalPrice - totalPrice);
+        order.recordDiscountAmount(discountAmount);
 
         // ── 무료 주문(총액 0) — 실제 결제가 필요 없으므로 예매 시점에 바로 SUCCESS로 확정한다 ──────────
         // (100% 할인으로 0원이 되는 경우도 동일하게 취급 — 어차피 결제할 금액이 없다.)
@@ -138,14 +124,18 @@ public class TicketOrderTransactionService {
             order.updatePaidAt(LocalDateTime.now());
         }
         OrderMemberSnapshot snapshot = OrderMemberSnapshot.of(order, member);
-        List<TicketPurChaseLog> purchaseLogs = items.stream()
-                .map(item -> TicketPurChaseLog.builder()
-                        .order(order)
-                        .unitPrice(unitPrice(unitPrices, item))
-                        .ticketType(item.getTicketType())
-                        .count(item.getCount())
-                        .build())
-                .toList();
+        List<TicketPurChaseLog> purchaseLogs = new ArrayList<>(items.size());
+        for (int i = 0; i < items.size(); i++) {
+            TicketDiscountPolicy.TicketLine line = lines.get(i);
+            TicketPurChaseLog purchaseLog = TicketPurChaseLog.builder()
+                    .order(order)
+                    .unitPrice(line.unitPrice())
+                    .ticketType(items.get(i).ticketType())
+                    .count(line.count())
+                    .build();
+            purchaseLog.recordDiscount(line.discount(), lineDiscounts.get(i));
+            purchaseLogs.add(purchaseLog);
+        }
 
         Long orderId = orderStockPort.insertOrderDeductingStock(order, snapshot, purchaseLogs, totalCount)
                 .orElseThrow(() -> {
@@ -159,10 +149,37 @@ public class TicketOrderTransactionService {
         return new Result(order, totalPrice);
     }
 
-    private long unitPrice(Map<TicketType, Long> unitPrices, TicketPurchaseItem item) {
-        Long price = unitPrices.get(item.getTicketType());
+    /**
+     * 주문 줄에 쓰인 할인을 한 번에 읽고 이 공연·이 회차 시즌에 쓸 수 있는 할인인지 확인한다. 같은 할인을 여러 줄에 쓸 수
+     * 있으므로 중복을 없앤 id로 읽는다.
+     */
+    private Map<Long, Discount> loadApplicableDiscounts(List<TicketPurchaseLine> items, Long performanceId,
+                                                        TicketDate ticketDate) {
+        List<Long> discountIds = items.stream()
+                .map(TicketPurchaseLine::discountId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, Discount> discounts = new LinkedHashMap<>();
+        if (discountIds.isEmpty()) {
+            return discounts;
+        }
+        discountIds.forEach(id -> discounts.put(id, null));
+        for (Discount discount : discountPort.findAllById(discountIds)) {
+            discount.assertApplicableTo(performanceId);
+            discount.assertApplicableToSeason(ticketDate.getSeason());
+            discounts.put(discount.getId(), discount);
+        }
+        if (discounts.containsValue(null)) {
+            throw new TicketException("할인 정보를 찾을 수 없습니다.");
+        }
+        return discounts;
+    }
+
+    private long unitPrice(Map<String, Long> unitPrices, TicketPurchaseLine item) {
+        Long price = unitPrices.get(item.ticketType());
         if (price == null) {
-            throw new TicketException("티켓 가격 정보를 찾을 수 없습니다: " + item.getTicketType());
+            throw new TicketException("티켓 가격 정보를 찾을 수 없습니다: " + item.ticketType());
         }
         return price;
     }
@@ -190,20 +207,12 @@ public class TicketOrderTransactionService {
      * 예매자(실제 관람자) 정보를 요청 값 그대로 Order에 기록한다 — 4개 필드는 요청 DTO의 필수 검증
      * ({@code @Valid})을 통과한 값이라 결제하는 member 정보로 대체하지 않는다.
      */
-    private void applyBuyerInfo(Order order, TicketPurchaseRequest request) {
+    private void applyBuyerInfo(Order order, TicketPurchaseForm request) {
         order.recordBuyerInfo(request.getBuyerName(), request.getBuyerBirthDate(),
                 request.getBuyerEmail(), request.getBuyerPhoneNumber());
     }
 
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
-    }
-
-    private long applyDiscount(long originalPrice, Discount discount, long totalCount) {
-        long value = Long.parseLong(discount.getDiscountValue());
-        return switch (discount.getDiscountType()) {
-            case PERCENT -> originalPrice * (100 - value) / 100;
-            case FIXED   -> Math.max(0, originalPrice - value * totalCount);
-        };
     }
 }

@@ -1,6 +1,5 @@
 package com.yeogong.demo.ticket.dto;
 
-import com.yeogong.demo.ticket.TicketType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
@@ -13,7 +12,7 @@ public class TicketPurchaseItem {
 
     @NotNull
     @Schema(description = "선택한 ticketType값")
-    private TicketType ticketType;
+    private String ticketType;
     @Schema(description = "선택한 티켓타입ㅂ의 가격")
     @NotNull
     private Long count;

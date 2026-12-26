@@ -129,7 +129,6 @@ class RabbitMqManagerDeadLetterIntegrationTest {
                     .member(creator)
                     .isOpenRun(false)
                     .build();
-            performance.updateTicketAmount(100L);
             entityManager.persist(performance);
             Settlement settlement = new Settlement(performance, 1L, LocalDateTime.now(), creator, 9_350L,
                     PAY_DATE, new SettlementMemo(10_000L, 0L, new BigDecimal("6.5"), 9_350L));

@@ -23,6 +23,13 @@
 
 ## 1. 티켓 예매 (`POST /ticket/purchase`)
 
+| API | 요청 DTO | 할인 지정 단위 |
+|---|---|---|
+| v1 `POST /api/v1/ticket/purchase` | `TicketPurchaseRequest` | 주문 전체 1개(`discountId`) — 모든 줄에 동일 적용 |
+| v3 `POST /api/v3/ticket/purchase`(`TicketV3Controller`) | `TicketPurchaseRequestV3` | 줄(티켓 종류×매수)마다 1개(`ticketItems[].discountId`) |
+
+양쪽 다 `TicketPurchaseForm.toPurchaseLines()`로 `TicketPurchaseLine`(ticketType·count·discountId) 목록을 만들어 아래 흐름 하나를 공유한다.
+
 ```
 TicketPurchaseService.purchase(request)
         │
@@ -59,20 +66,25 @@ MemberPurchaseLock.executeWithLock(memberId, ...)   대기 7초
         │ [락 보유]
         ▼
 TicketOrderTransactionService.createOrderAndDeduct(...)   [트랜잭션 없음]
-  ┌─────────────────────────────────────────────────────────────┐
+  ┌─────────────────────────────────────────────────────────────────────┐
   │ validateCumulativeLimit — 회차 누적(PENDING+SUCCESS) + 요청 > 한도 → TicketException │
-  │ totalPrice = Σ(unitPrice × count) → [할인] PERCENT/FIXED 적용        │
-  │ totalPrice>0 && (이름/휴대폰 미입력) → TicketException                │
-  │ Order 메모리 생성(PENDING, buyerInfo·discount 스냅샷 기록)             │
-  │ [totalPrice==0] confirmSuccess()+updatePaidAt (FSM 밖 — 초기 상태 결정) │
-  │          ▼                                                          │
-  │ orderStockPort.insertOrderDeductingStock(...)  ← CTE 한 문장, 자동 커밋 │
-  │   WITH stock(UPDATE amount_left WHERE amount_left>=qty)             │
-  │        , new_order(INSERT orders FROM stock)                       │
-  │        , snapshot(INSERT order_member_snapshot)                    │
-  │        , purchase_log(INSERT ticket_pur_chase_log, unnest 배열)      │
-  │   0행(재고부족) → 아무것도 안 씀 → TicketException("잔여 티켓이 부족")   │
-  └─────────────────────────────────────────────────────────────┘
+  │ loadApplicableDiscounts(items) — discountId distinct 조회·검증(§1-a)  │
+  │   ├─ 존재하지 않는 discountId 포함 → TicketException("할인 정보를 찾을 수 없습니다.") │
+  │   └─ 다른 공연/다른 시즌의 할인   → TicketException                     │
+  │ [할인] TicketDiscountPolicy.discountAmounts(lines) 줄마다 할인액 계산(§1-a) │
+  │ totalPrice = Σ(unitPrice × count) − Σ 줄별 할인액                       │
+  │ totalPrice>0 && (이름/휴대폰 미입력) → TicketException                   │
+  │ Order 메모리 생성(PENDING, buyerInfo·discount 스냅샷 기록)                │
+  │ [totalPrice==0] confirmSuccess()+updatePaidAt (FSM 밖 — 초기 상태 결정)   │
+  │          ▼                                                             │
+  │ orderStockPort.insertOrderDeductingStock(...)  ← CTE 한 문장, 자동 커밋   │
+  │   WITH stock(UPDATE amount_left WHERE amount_left>=qty)                │
+  │        , new_order(INSERT orders FROM stock)                          │
+  │        , snapshot(INSERT order_member_snapshot)                       │
+  │        , purchase_log(INSERT ticket_pur_chase_log, unnest 배열 — 줄마다  │
+  │                        applied_discount_type/value/name/discount_amount 포함) │
+  │   0행(재고부족) → 아무것도 안 씀 → TicketException("잔여 티켓이 부족")      │
+  └─────────────────────────────────────────────────────────────────────┘
         │ [커밋 후 락 해제]
         ▼
 [totalPrice≠0] ticketOrderCacheService.setPurchaseToken(paymentKey)  Redis TTL 10분
@@ -97,10 +109,38 @@ TicketPurchaseResponse(status, paymentKey, productName, totalPrice, member.name/
 | orderId만 알고 PortOne 호출해야 함(confirm/cancel/배치) | `findPaymentKeyByOrderId` |
 | 웹훅으로 paymentId만 들어옴 | `findOrderIdByPaymentKey` — 못 찾으면 로그만 남기고 건너뜀 |
 
+### 1-a. 할인 적용 — 구매 항목(줄) 단위 (`TicketDiscountPolicy`)
+
+할인은 티켓 종류 불문(과거 `DiscountTicketTypePolicy` 할인-티켓타입 연결표 폐지), 티켓 한 장당 할인 1개 제약만 줄(`TicketPurchaseLine`) 단위로 유지.
+
+| DiscountType | 줄 하나(단가 `unitPrice`, 수량 `count`)의 할인액 |
+|---|---|
+| PERCENT | 같은 할인을 쓰는 줄들의 소계 합에 한 번만 내림 적용, 줄별 몫은 누적 결제액의 차로 환산(소계×(100−value)/100) |
+| FIXED | `min(value, unitPrice) × count` |
+
+| 검증 (`loadApplicableDiscounts`) | 실패 시 |
+|---|---|
+| 요청에 있는 discountId가 전부 존재 | `TicketException("할인 정보를 찾을 수 없습니다.")` |
+| `Discount.assertApplicableTo(performanceId)` | 다른 공연의 할인 → `TicketException` |
+| `Discount.assertApplicableToSeason(ticketDate.getSeason())` | 다른 시즌의 할인 → `TicketException` |
+
+| 줄에 쓰인 할인 개수 | `Order`의 주문 단위 스냅샷(`applyDiscountSnapshots`) |
+|---|---|
+| 0개 | 스냅샷 없음 |
+| 1개(v1 기본, v3도 전 줄이 같은 할인이면) | type/value만 기록 |
+| 2개 이상(v3만) | type/value 하나로 못 나타내 비움 |
+
+`orders.applied_discount_name` 컬럼은 폐지(§migration 128) — 주문 단위 할인명은 저장하지 않고, 조회 시점에 `TicketPurChaseLog`(id 오름차순, 즉 요청 순서)를 `AppliedDiscountNames.join`으로 조립한다. 종류·값·이름이 모두 같은 행은 한 번만 넣고, 이름이 하나도 없으면 null.
+
+줄마다 실제 적용된 할인(type/value/name)과 그 줄의 `discountAmount`는 `TicketPurChaseLog.recordDiscount`로 행마다 따로 남는다(§migration 127) — 주문 스냅샷이 없어도 티켓별 할인은 행에서 그대로 복원된다.
+
 **관련 컴포넌트**
 - `PortOneAvailabilityGuard` — 서킷브레이커 상태 공용 가드(§7)
 - `MemberPurchaseLock` — 회원 id 키 메모리 락(Caffeine+ReentrantLock, 참조 카운트로 키 삭제)
 - `TicketOrderTransactionService.createOrderAndDeduct` — 할인 적용·Order 생성은 메모리, 쓰기는 `OrderStockPort` 한 문장
+- `TicketDiscountPolicy` — 줄 단위 할인 금액 계산(§1-a), 할인-티켓타입 연결표는 갖지 않음
+- `AppliedDiscountNames` — 주문 단위 할인명을 구매 로그에서 조회 시점에 조립(§1-a), 주문 목록·메일이 공유. 할인별 매수까지 붙이는 `joinWithCount`는 창작자 CSV·예매자 리스트 전용
+- `TicketPurchaseForm`/`TicketPurchaseLine` — v1·v3 요청을 공통 줄 목록으로 변환하는 인터페이스/레코드
 - `OrderStockPort`/`OrderStockJdbcAdapter` — JPA 미경유 JDBC CTE, `StockWriteBehaviorIntegrationTest`가 컬럼 단위 검증
 - `ticketOrderCacheService` — Redis 구매 토큰 발급(원자적 GET+DEL로 confirm에서 소비)
 - `PaymentIdGenerator` — `"order-" + UUID`로 `paymentKey` 생성(클라이언트는 이 값을 `PortOne.requestPayment`에 그대로 전달)
@@ -153,6 +193,18 @@ orderStatusLock.executeWithLock(orderId, ...)   대기 30초(§8)
 - `ticketOrderCacheService.checkAndDeletePurchaseToken` — Redis Lua GET+DEL, 중복 confirm 차단
 - `PaymentTransactionService.confirmSuccess`/`confirmFailAndNotify` — 금액·회원 검증, 알림 outbox는 `ALARM_HISTORY_FLOW_DEV.md` §1
 - `PaymentClientService` — PortOne API 래퍼, `@CircuitBreaker`로 §7에 실패 집계
+
+**TICKET_MAIL 페이로드(`TicketMailEvent`) — 성공/취소 공통**
+
+| 필드 | 값 |
+|---|---|
+| `reservationNumber` | `order.paymentKey` |
+| `occurredAt` | 성공=`paidAt`, 취소=`cancelledAt` |
+| `ticketCount`/`originalAmount` | `TicketPurChaseLog.originalCount`/`unitPrice` 합 — release가 `count`를 0으로 지우기 전인 트랜잭션 안에서 계산 |
+| `discountName` | `ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc` 결과를 `AppliedDiscountNames.join`으로 조립(§1-a) |
+| `discountAmount`/`paidAmount` | 주문 스냅샷(`resolveDiscountAmount`/`getOriginalPaidAmount`) |
+| 메일 제목 | `[멀티켓] {performanceTitle} 예매가 확정/취소되었습니다`(`TicketMailTemplateSupport.subjectTitle`) |
+| 이메일 알림 미동의 | 페이로드 자체를 적재하지 않음(`ticketMailPayload`) |
 
 ---
 
@@ -226,6 +278,7 @@ confirmCancel(orderId, cancelledAt, refundAmount)  [트랜잭션 없음]
 - `PaymentTransactionService.confirmCancel` — FSM 검증은 짧은 readOnly, 쓰기는 `OrderStockPort.releaseOrder` 한 문장
 - `Order.calculateRefundAmount(asOf)` — 관람일 기준 환불 비율 계산(§9)
 - 실패해도 뒤이은 `Transaction.Cancelled` 웹훅이 보정(§4)
+- TICKET_MAIL 페이로드 필드는 §2 표와 동일(`occurredAt`=`cancelledAt`) — 취소수수료는 저장하지 않고 메일 쪽에서 `paidAmount − refundAmount`로 계산(`TicketCancelMailSend`)
 
 ### 3-2. 관리자 대행 취소/환불
 
@@ -564,8 +617,16 @@ public void cancelOrder(LocalDateTime cancelledAt, long actualRefundAmount) {
 
 | 파일 | 역할 |
 |---|---|
-| `ticket/service/TicketPurchaseService.java` | `POST /ticket/purchase` — 예매 검증·락·재고 차감 오케스트레이션(§1) |
-| `ticket/service/TicketOrderTransactionService.java` | 누적 매수 검사·할인 적용·Order 생성(§1) |
+| `ticket/service/TicketPurchaseService.java` | `POST /ticket/purchase` — 예매 검증·락·재고 차감 오케스트레이션(§1), v1·v3 공통 |
+| `ticket/controller/TicketV3Controller.java`(app) | `POST /api/v3/ticket/purchase` — 항목별 할인 전용 컨트롤러(§1) |
+| `ticket/service/TicketOrderTransactionService.java` | 누적 매수 검사·할인 조회/적용·Order 생성(§1) |
+| `ticket/policy/TicketDiscountPolicy.java` | 줄 단위 할인 금액 계산(§1-a) |
+| `ticket/dto/TicketPurchaseForm.java`, `TicketPurchaseLine.java` | v1·v3 요청을 공통 줄 목록으로 변환하는 인터페이스/레코드(§1) |
+| `ticket/dto/TicketPurchaseRequestV3.java`, `TicketPurchaseItemV3.java` | v3 요청 DTO(§1) |
+| `ticket/entity/TicketPurChaseLog.java` | 구매 로그 — 줄 단위 할인 스냅샷(type/value/name/discountAmount) 기록(§1-a) |
+| `db/changelog/changes/127-ticket-purchase-log-discount-snapshot.sql` | `ticket_pur_chase_log`에 할인 스냅샷 컬럼 추가, 과거 1행 주문은 `orders` 스냅샷을 복사(§1-a) |
+| `db/changelog/changes/128-drop-orders-applied-discount-name.sql` | `orders.applied_discount_name` 삭제 — 주문 단위 할인명은 조회 시점에 `ticket_pur_chase_log`에서 조립(§1-a) |
+| `ticket/policy/AppliedDiscountNames.java` | 구매 로그 스트림에서 주문 단위 할인명을 조립(중복 제거, 이름 없으면 null)(§1-a). `joinWithCount`는 할인별 매수까지 붙여 창작자 CSV·예매자 리스트가 씀 — [`CREATOR_STATS_QUERY_FLOW.md`](CREATOR_STATS_QUERY_FLOW.md) §5·§6 |
 | `ticket/service/MemberPurchaseLock.java` | 회원 단위 예매 순차 처리 메모리 락 |
 | `payment/port/OrderStockPort.java`, `payment/adapter/OrderStockJdbcAdapter.java` | 재고를 바꾸는 주문 쓰기 전체(예매·실패·취소)를 CTE 한 문장으로 |
 | `payment/service/PaymentService.java` | `confirm`/`cancelPayment`/`adminCancelPayment`/`previewCancelAmount`/`getCashReceiptUrl`(§2·§2-1·§3) |
@@ -583,3 +644,6 @@ public void cancelOrder(LocalDateTime cancelledAt, long actualRefundAmount) {
 | `payment/dto/PaymentConfirmResponse.java`, `PaymentCancelResponse.java`, `CancelAmountPreviewResponse.java` | 응답 DTO |
 | `ticket/dto/TicketPurchaseRequest.java`, `TicketPurchaseResponse.java` | 예매 요청·응답 DTO |
 | `admin/service/AdminOrderService.java` | 관리자 취소/환불 얇은 래퍼(§3-2) |
+| `event/event/TicketMailEvent.java`(domain) | TICKET_MAIL outbox 페이로드 레코드(§2) |
+| `mail/domain/TicketMailData.java`(domain) | 컨슈머가 역직렬화해 메일 템플릿에 넘기는 데이터(§2) |
+| `mail/service/TicketPaymentSuccessMailSend.java`, `TicketCancelMailSend.java`, `TicketMailTemplateSupport.java`, `AbstractMailSend.java`(infra) | 메일 제목/본문 렌더링(§2) — `TicketMailTemplateSupport`가 공통 컨텍스트(로고·QR·예매 상세)를 채움 |

@@ -31,7 +31,7 @@ public class TicketDatePersistenceAdapter implements TicketDatePort {
 
     @Override
     public void deleteByPerformanceId(Long performanceId) {
-        ticketDateRepository.deleteByPerformanceId(performanceId);
+        ticketDateRepository.deleteBySeason_PerformanceId(performanceId);
     }
 
     @Override
@@ -41,12 +41,12 @@ public class TicketDatePersistenceAdapter implements TicketDatePort {
 
     @Override
     public Optional<TicketDate> findByIdAndPerformanceId(Long id, Long performanceId) {
-        return ticketDateRepository.findByIdAndPerformanceId(id, performanceId);
+        return ticketDateRepository.findByIdAndSeason_PerformanceId(id, performanceId);
     }
 
     @Override
     public List<TicketDate> findByPerformanceIdAndDeletedFalseOrderByEnableDateDesc(Long performanceId) {
-        return ticketDateRepository.findByPerformanceIdAndDeletedFalseOrderByEnableDateDesc(performanceId);
+        return ticketDateRepository.findBySeason_PerformanceIdAndDeletedFalseOrderByEnableDateDesc(performanceId);
     }
 
     @Override
@@ -75,8 +75,8 @@ public class TicketDatePersistenceAdapter implements TicketDatePort {
     }
 
     @Override
-    public void bulkInsert(Long performanceId, Long seasonId, List<LocalDateTime> enableDates, Long amount) {
-        ticketDateJdbcRepository.bulkInsert(performanceId, seasonId, enableDates, amount);
+    public void bulkInsert(Long seasonId, List<LocalDateTime> enableDates, Long amount) {
+        ticketDateJdbcRepository.bulkInsert(seasonId, enableDates, amount);
     }
 
     @Override

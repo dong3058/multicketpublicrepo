@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
@@ -43,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * </ul>
  */
 @DataJpaTest
+@ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 class TicketQuantityConsistencyTest {
 
@@ -80,11 +82,9 @@ class TicketQuantityConsistencyTest {
                     .area(Area.SEOUL.getKoreanName())
                     .isOpenRun(false)
                     .build();
-            perf.updateTicketAmount(MAX_AMOUNT);
             em.persist(perf);
 
             TicketDate ticketDate = TicketDate.builder()
-                    .performance(perf)
                     .season(seasonOf(perf))
                     .enableDate(LocalDateTime.now().plusDays(7))
                     .amountLeft(amountLeft)
@@ -296,11 +296,9 @@ class TicketQuantityConsistencyTest {
         // MAX_AMOUNT를 stock에 맞게 조정하여 별도 ticketDate 생성
         Long tdId = txTemplate.execute(status -> {
             Performance perf = buildPerformance();
-            perf.updateTicketAmount(stock); // amount = stock = 20
             em.persist(perf);
             TicketDate ticketDate = TicketDate.builder()
-                    .performance(perf)
-                    .season(seasonOf(perf))
+                    .season(seasonOf(perf, stock)) // 정원 = 재고 = 20
                     .enableDate(LocalDateTime.now().plusDays(7))
                     .amountLeft(stock)
                     .build();
@@ -424,16 +422,20 @@ class TicketQuantityConsistencyTest {
     //  헬퍼 — 엔티티 빌더 (동일 트랜잭션 내 @Transactional 테스트용)
     // ════════════════════════════════════════════════════════════════════
 
-    // 재고 복원 상한(increaseAmountLeft)은 회차가 속한 시즌의 좌석 수다 — 공연의 ticketAmount로 시즌을 만든다.
+    // 재고 복원 상한(increaseAmountLeft)은 회차가 속한 시즌의 좌석 수다.
     private final java.util.Map<Long, PerformanceSeason> seasons = new java.util.concurrent.ConcurrentHashMap<>();
 
     private PerformanceSeason seasonOf(Performance perf) {
+        return seasonOf(perf, MAX_AMOUNT);
+    }
+
+    private PerformanceSeason seasonOf(Performance perf, long amount) {
         return seasons.computeIfAbsent(perf.getId(), id -> em.persist(PerformanceSeason.builder()
                 .performance(perf)
                 .seasonNo(1)
                 .startDate(perf.getStart_date())
                 .ticketOpenDate(perf.getStart_date())
-                .amount(perf.getTicketAmount())
+                .amount(amount)
                 .build()));
     }
 
@@ -445,13 +447,11 @@ class TicketQuantityConsistencyTest {
                 .area(Area.SEOUL.getKoreanName())
                 .isOpenRun(false)
                 .build();
-        perf.updateTicketAmount(MAX_AMOUNT);
         return perf;
     }
 
     private TicketDate buildTicketDate(Performance perf, long amountLeft) {
         return TicketDate.builder()
-                .performance(perf)
                 .season(seasonOf(perf))
                 .enableDate(LocalDateTime.now().plusDays(7))
                 .amountLeft(amountLeft)

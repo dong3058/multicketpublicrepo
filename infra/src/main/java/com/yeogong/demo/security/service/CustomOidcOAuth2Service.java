@@ -65,7 +65,7 @@ public class CustomOidcOAuth2Service extends OidcUserService {
 
         if (member.isPresent()) {
             Member resolved = member.get();
-            resolved.assertSocialLoginAllowed();
+            resolved.assertSocialLoginAllowed(response.getProvider());
             if (resolved.isFrozen()) {
                 mailService.sendFrozenAuthCode(resolved.getEmail());
                 throw new MailAuthError(MailAuthError.FROZEN_MESSAGE);

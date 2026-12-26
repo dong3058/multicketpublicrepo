@@ -53,7 +53,7 @@ public class CreatorReservationHistoryRowDto {
     private final Long ticketCount;
 
     @Schema(description = "좌석 타입 — 현재 '일반'으로 고정")
-    private final TicketType seatType = TicketType.NORMAL;
+    private final String seatType = TicketType.NORMAL;
 
     @Schema(description = "예매자 연락처 (마스킹) — 예매 시 입력한 예매자 연락처(buyerPhoneNumber). 값이 없는 과거 주문은 \"****\"", example = "***-****-5678")
     private final String reserverPhone;

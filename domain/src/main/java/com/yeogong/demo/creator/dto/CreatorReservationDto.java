@@ -62,6 +62,10 @@ public class CreatorReservationDto {
             "환불 비율이 이미 반영된 값이라 환불금액을 여기서 다시 빼지 않는다")
     private final Long finalSettlementAmount;
 
+    @Schema(description = "적용된 할인별 수량 — 할인명 뒤에 매수를 붙이고 여러 개면 \" / \"로 구분한다. " +
+            "취소 주문도 예매 시점 매수로 센다. 할인이 없으면 null", example = "국가유공자2 / 학생1")
+    private String discountSummary;
+
     /**
      * @param paidAmount   order.paidAmount — SUCCESS 건은 결제 원금 그대로, CANCEL 건은 관람일 기준 환불 비율
      *                     정책이 반영된 환불 후 잔액(전액환불이면 0). {@code Order.cancelOrder(LocalDateTime, long)}이
@@ -106,6 +110,11 @@ public class CreatorReservationDto {
         this.platformFee = SettlementMemo.calculateFee(paid, feeRate);
         this.pgFee = 0L;
         this.finalSettlementAmount = paid - this.platformFee;
+    }
+
+    /** 할인은 주문 하나에 여러 개일 수 있어, 주문당 한 행인 메인 조회와 따로 읽어 채운다. */
+    public void assignDiscountSummary(String discountSummary) {
+        this.discountSummary = discountSummary;
     }
 
     private static String maskPhone(String phone) {

@@ -71,7 +71,6 @@ class SettlementTransferUpdateTest {
                 .member(creator)
                 .isOpenRun(false)
                 .build();
-        performance.updateTicketAmount(100L);
         em.persist(performance);
         Settlement settlement = em.persist(new Settlement(performance, 1L, LocalDateTime.now(), creator, 9_350L,
                 PAY_DATE, new SettlementMemo(10_000L, 0L, new BigDecimal("6.5"), 9_350L)));

@@ -47,6 +47,7 @@ OutboxEventPublisher.publish(PERFORMANCE_AUTOCOMPLETE_SYNC)
 | 결정 | 내용 |
 |---|---|
 | `Performance.member` 바인딩 | `CreatorService.register()`가 인증 회원을 `PerformanceRegisterService.register(request, member)`에 넘기고 `savePerformance()`의 빌더가 설정 |
+| 받기만 하고 안 씀 | `PerformanceRegisterRequest`/`V2`의 `startDate`, `schedules`(시즌 도입 전 옛 클라이언트 하위호환, §2-2와 같은 패턴) |
 
 **관련 컴포넌트**
 - `PerformanceRegisterService.register` — 공연·출연진·첫 시즌을 한 트랜잭션으로 저장
@@ -148,7 +149,7 @@ PerformanceUpdateService.updateCrews(performance, crews)
 ### 3-2. TicketDate/TicketInfo/Discount — DIFF(시즌 단위, Crew와 같은 규칙)
 
 ```
-PerformanceSeasonService.applySeasonDiff(performance, previous, season, amount, ticketDates, ticketInfos, discounts, now)
+PerformanceSeasonService.applySeasonDiff(previous, season, amount, ticketDates, ticketInfos, discounts, now)
   ├─ 전부 null                → 아무것도 안 함
   ├─ amount 변경              → 시즌 회차마다 TicketDate.changeCapacity(old,new)  ← 이미 예매 매수보다 적으면 400
   ├─ ticketInfos  id 없음 save · id 있음 update · id+deleted delete  (반영 후 0개 → 400)
@@ -230,11 +231,22 @@ TicketDateRepository.increaseAmountLeft(id, qty)                ← 복원 상�
 | `amount` | 회차당 좌석 수 |
 | `deleted` | 공연 삭제 시 soft-delete |
 
-`Performance.current_season_id`/`start_date`/`ticketOpenDate`/`end_date`/`price`/`ticketAmount` = 활성 시즌 값(비정규화). `end_date` 경과 = 모든 시즌 종료(`AdminRepository.getDashboard` 판매중 판별: `deleted=false AND kopis_id IS NULL AND start_date≤now≤end_date`). `ticket_info`/`ticket_date`/`discount`는 `season_id` 보유, `performance_id`는 공연 단위 조회용으로 유지. 정산 완료 표시는 시즌이 아니라 회차의 `ticket_date.settled_at`(`docs/SETTLEMENT_FLOW.md`).
+`Performance.current_season_id`/`start_date`/`ticketOpenDate`/`end_date`/`price` = 활성 시즌 값(비정규화). 좌석 수(`amount`)는 비정규화하지 않고 `performance_season`에서만 읽는다(§4-5). `end_date` 경과 = 모든 시즌 종료(`AdminRepository.getDashboard` 판매중 판별: `deleted=false AND kopis_id IS NULL AND start_date≤now≤end_date`). `ticket_info`/`ticket_date`/`discount`는 `season_id`만 보유하고 공연은 시즌을 거쳐 찾는다(`performance_id` 비정규화 컬럼은 changelog 130에서 제거 — 공연 단위 조회는 `season_id` 인덱스 + 서브쿼리로 처리). 정산 완료 표시는 시즌이 아니라 회차의 `ticket_date.settled_at`(`docs/SETTLEMENT_FLOW.md`).
 
 **관련 컴포넌트**
 - `PerformanceSeasonService.resolveCurrent` — 화면 대표 시즌 선택
 - `PerformanceSeasonSyncScheduler` — 매일 00:30 시즌 경계 넘은 공연 일괄 동기화(가벼운 대상 쿼리 + 공연별 트랜잭션)
+
+### 4-5. 좌석 수(`amount`) 조회 — 회차가 속한 시즌 기준
+
+| 용도 | 읽는 값 |
+|---|---|
+| 재고 복원 상한(`OrderStockJdbcAdapter.releaseOrder`) | 복원하는 회차가 속한 시즌의 `performance_season.amount`(활성 시즌 아님) |
+| 구매 시 복원 상한(`TicketDateRepository.increaseAmountLeft`) | 위와 동일 — 회차가 속한 시즌 |
+| 관리자 상세·KOPIS 전송(`TicketAccountService.findCurrentSeasonAmount`) | 공연의 활성 시즌(`currentSeasonId`) `amount` |
+
+**관련 컴포넌트**
+- `TicketAccountService.findCurrentSeasonAmount` — 활성 시즌 좌석 수 단건 조회(공연에 비정규화된 컬럼 없음, 시즌 삭제 여부 안 가림)
 
 ## 5. 예매 가능 일자(`ticketOpenDate`)와 "오픈예정"
 
@@ -559,7 +571,7 @@ OverseaGroupBackfillScheduler.runIfNeeded()   [애플리케이션 기동 완료 
 | `domain/.../util/aop/CheckIsWriterAop.java` | 소유권 검사 애스펙트(§6) |
 | `domain/.../util/annotation/IsWriter.java`, `util/ContentType.java` | `@IsWriter` 애너테이션·대상 종류 |
 | `common/.../util/aop/AopOrder.java` | 애스펙트·트랜잭션 어드바이저 실행 순서 상수(§6) |
-| `domain/.../ticket/service/TicketAccountService.java` | 대표 시즌·시즌 목록 조회 |
+| `domain/.../ticket/service/TicketAccountService.java` | 대표 시즌·시즌 목록 조회, 활성 시즌 좌석 수(`findCurrentSeasonAmount`) |
 | `domain/.../ticket/service/TicketPurchaseService.java` | 예매 가능 일자·구매 시즌 검증 |
 | `domain/.../genre/CollectedGenrePolicy.java` | 비수집 장르 규칙 모음(§7) |
 | `domain/.../genre/GenreAssociation.java` | 공연-장르 연결, `blocked` 플래그 |
@@ -579,3 +591,5 @@ OverseaGroupBackfillScheduler.runIfNeeded()   [애플리케이션 기동 완료 
 | `domain/db/changelog/changes/119-add-performance-season.sql` | 시즌 테이블 생성·기존 데이터 1번 시즌 이전 |
 | `domain/db/changelog/changes/120-drop-legacy-open-run-tables.sql` | 옛 오픈런 요일 스케줄·예약 변경 테이블 삭제 |
 | `domain/db/changelog/changes/121-add-performance-current-season.sql` | 공연 활성 시즌 id 컬럼 추가·백필 |
+| `domain/db/changelog/changes/129-drop-performance-ticket-amount.sql` | `performance.ticket_amount`(좌석 수 비정규화 컬럼) 삭제 |
+| `domain/db/changelog/changes/130-drop-ticket-tables-performance-id.sql` | `ticket_info`/`ticket_date`/`discount`의 비정규화 `performance_id` 컬럼·관련 인덱스 삭제 |

@@ -4,6 +4,7 @@ import com.yeogong.demo.member.port.MemberPort;
 import com.yeogong.demo.exception.MailAuthError;
 import com.yeogong.demo.mail.service.MailService;
 import com.yeogong.demo.member.domain.EmailWhiteList;
+import com.yeogong.demo.member.domain.LoginType;
 import com.yeogong.demo.member.domain.MemberStatus;
 import com.yeogong.demo.member.domain.MemberType;
 import com.yeogong.demo.member.domain.entity.Member;
@@ -52,19 +53,20 @@ public class SocialLoginMemberService {
     Member resolveMember(OAuth2Response profile) {
         // 1차: provider 계정 자체(loginType+providerId)로 식별 — 이메일보다 더 정확한 동일 계정 판별 기준.
         // 2차: 1차에서 못 찾았을 때만 이메일로 폴백(이메일 기준 중복 가입 방지·계정 충돌 감지용).
+        // 이메일로 찾은 계정의 제공자가 다르면 assertSocialLoginAllowed가 거부한다.
         Optional<Member> existing = memberPort.findByLoginTypeAndProviderId(profile.getProvider(), profile.getProviderId());
         if (existing.isEmpty()) {
             existing = memberPort.findByEmail(profile.getEmail());
         }
         if (existing.isPresent()) {
-            return validateExistingMember(existing.get());
+            return validateExistingMember(existing.get(), profile.getProvider());
         }
         log.info("기존에 없는 {}-{}가 로그인 시도", profile.getProvider(), profile.getEmail());
         return createMember(profile);
     }
 
-    private Member validateExistingMember(Member member) {
-        member.assertSocialLoginAllowed();
+    private Member validateExistingMember(Member member, LoginType provider) {
+        member.assertSocialLoginAllowed(provider);
         if (member.isFrozen()) {
             // 메일 발송 자체는 비동기라 트랜잭션 롤백과 무관하게 나간다 — 휴면 해제 안내는 롤백 여부와
             // 상관없이 보내야 하는 메일이라 그대로 둔다.

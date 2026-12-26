@@ -1,6 +1,5 @@
 package com.yeogong.demo.ticket.entity;
 
-import com.yeogong.demo.performance.Performance;
 import com.yeogong.demo.performance.entity.PerformanceSeason;
 import com.yeogong.demo.ticket.DiscountType;
 import com.yeogong.demo.ticket.exception.TicketException;
@@ -27,10 +26,7 @@ public class Discount {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "performance_id")
-    private Performance performance;
-    // 소속 시즌. performance_id는 공연 단위 조회(통계·삭제 등)를 조인 없이 하려고 함께 둔 비정규화 값이다.
+    // 소속 시즌. 공연은 따로 들고 있지 않고 시즌을 거쳐 찾는다 — 공연 id를 함께 두면 시즌의 공연과 어긋날 수 있다.
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "season_id")
     private PerformanceSeason season;
@@ -47,8 +43,7 @@ public class Discount {
     private boolean deleted = false;
 
     @Builder
-    public Discount(Performance performance, PerformanceSeason season, String discountName, DiscountType discountType, String discountValue) {
-        this.performance = performance;
+    public Discount(PerformanceSeason season, String discountName, DiscountType discountType, String discountValue) {
         this.season = season;
         this.discountName = discountName;
         this.discountType = discountType;
@@ -66,8 +61,19 @@ public class Discount {
         if (isDeleted()) {
             throw new TicketException("유효하지 않은 할인입니다.");
         }
-        if (!this.performance.getId().equals(performanceId)) {
+        if (season == null || !season.getPerformance().getId().equals(performanceId)) {
             throw new TicketException("해당 공연에 적용 가능한 할인이 아닙니다.");
+        }
+    }
+
+    /**
+     * 할인도 시즌 단위라 다른 시즌의 할인을 이 회차에 쓰지 못하게 막는다. 시즌이 없는 옛 할인·회차는 비교하지
+     * 않는다.
+     */
+    public void assertApplicableToSeason(PerformanceSeason ticketDateSeason) {
+        if (this.season != null && ticketDateSeason != null
+                && !this.season.getId().equals(ticketDateSeason.getId())) {
+            throw new TicketException("해당 회차에 적용 가능한 할인이 아닙니다.");
         }
     }
 

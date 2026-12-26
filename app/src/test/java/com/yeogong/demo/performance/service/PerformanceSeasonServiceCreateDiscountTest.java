@@ -255,7 +255,7 @@ class PerformanceSeasonServiceCreateDiscountTest {
             Discount saved = captor.getValue().get(0);
             assertThat(saved.getDiscountType()).isEqualTo(DiscountType.PERCENT);
             assertThat(saved.getDiscountValue()).isEqualTo("15");
-            assertThat(saved.getPerformance()).isEqualTo(performance);
+            assertThat(saved.getSeason().getPerformance()).isEqualTo(performance);
         }
     }
 

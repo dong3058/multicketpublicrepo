@@ -17,7 +17,11 @@ import com.yeogong.demo.payment.entity.Order;
 import com.yeogong.demo.payment.entity.TicketOrderStatus;
 import com.yeogong.demo.payment.exception.AlreadyProcessedOrderException;
 import com.yeogong.demo.performance.Performance;
+import com.yeogong.demo.ticket.DiscountType;
+import com.yeogong.demo.ticket.TicketType;
+import com.yeogong.demo.ticket.entity.Discount;
 import com.yeogong.demo.ticket.entity.TicketDate;
+import com.yeogong.demo.ticket.entity.TicketPurChaseLog;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -99,7 +103,7 @@ class PaymentTransactionServiceNotifyTest {
         when(orderPort.findById(ORDER_ID)).thenReturn(Optional.of(order));
         when(orderPort.findByOrderIdAndTicketOrderStatus(ORDER_ID, TicketOrderStatus.PENDING))
                 .thenReturn(Optional.of(order));
-        when(ticketPurchaseLogPort.findByOrder_OrderId(ORDER_ID)).thenReturn(List.of());
+        when(ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc(ORDER_ID)).thenReturn(List.of());
         // 재고를 되돌리는 경로는 outbox 행을 발행기(prepare)로 만들어 주문·재고와 같은 문장(releaseOrder)으로 쓴다 —
         // 선점에 성공한 문장에 실려 간 행만 "적재됨"으로 센다.
         when(outboxEventPublisher.prepare(any(), any())).thenAnswer(inv -> {
@@ -309,6 +313,94 @@ class PaymentTransactionServiceNotifyTest {
             TicketMailEvent event = captureMailEvent();
             assertThat(event.mailType()).isEqualTo(EmailType.TICKET_CANCEL);
             assertThat(event.amount()).isEqualTo(8_000L);
+        }
+
+        /** 메일 상세 표용 필드를 채운 주문 — 구매 로그 2건(10,000원×2매, 5,000원×1매), 할인 1,500원, 예매자 기록. */
+        private void prepareMailDetail(List<TicketPurChaseLog> logs) {
+            ReflectionTestUtils.setField(order, "orderId", ORDER_ID);
+            ReflectionTestUtils.setField(order, "cancelAmount", 0L);
+            order.recordBuyerInfo("예매자", null, "buyer@test.com", "010-1111-2222");
+            order.recordDiscountAmount(1_500L);
+            when(order.getPerformance().getVenue_name()).thenReturn("테스트 극장");
+            when(ticketPurchaseLogPort.findByOrder_OrderIdOrderByIdAsc(ORDER_ID)).thenReturn(logs);
+        }
+
+        private List<TicketPurChaseLog> purchaseLogs() {
+            TicketPurChaseLog adult = TicketPurChaseLog.builder()
+                    .order(order).unitPrice(10_000L).ticketType(TicketType.NORMAL).count(2L).build();
+            TicketPurChaseLog child = TicketPurChaseLog.builder()
+                    .order(order).unitPrice(5_000L).ticketType(TicketType.NORMAL).count(1L).build();
+            return List.of(adult, child);
+        }
+
+        @Test
+        @DisplayName("confirmSuccessAndMail — 예매번호·예매자·공연장·매수·상품 금액·결제수단·결제 시각을 메일 payload에 담는다")
+        void confirmSuccessAndMail_mapsDetailFields() {
+            ReflectionTestUtils.setField(order, "ticketOrderStatus", TicketOrderStatus.PENDING);
+            prepareMailDetail(purchaseLogs());
+            LocalDateTime paidAt = LocalDateTime.of(2026, 12, 1, 14, 30);
+
+            paymentTransactionService.confirmSuccessAndMail(ORDER_ID, MEMBER_ID, paidAt, 10_000L, "카드");
+
+            TicketMailEvent event = captureMailEvent();
+            assertThat(event.reservationNumber()).isEqualTo(PAYMENT_KEY);
+            assertThat(event.buyerName()).isEqualTo("예매자");
+            assertThat(event.venueName()).isEqualTo("테스트 극장");
+            assertThat(event.ticketCount()).isEqualTo(3L);
+            assertThat(event.originalAmount()).isEqualTo(25_000L); // 10,000×2 + 5,000×1
+            assertThat(event.discountAmount()).isEqualTo(1_500L);
+            assertThat(event.paidAmount()).isEqualTo(10_000L);
+            assertThat(event.paymentMethod()).isEqualTo("카드");
+            assertThat(event.occurredAt()).isEqualTo(paidAt);
+        }
+
+        @Test
+        @DisplayName("confirmCancel — 매수·상품 금액은 count가 아니라 originalCount로 세고, 취소 시각·취소 전 결제액을 담는다")
+        void confirmCancel_mapsDetailFieldsFromOriginalCount() {
+            ReflectionTestUtils.setField(order, "ticketOrderStatus", TicketOrderStatus.SUCCESS);
+            List<TicketPurChaseLog> logs = purchaseLogs();
+            logs.forEach(purchaseLog -> purchaseLog.updateCount(0L)); // 취소로 count가 지워진 상태여도 originalCount는 그대로
+            prepareMailDetail(logs);
+            LocalDateTime cancelledAt = LocalDateTime.of(2026, 12, 2, 9, 15);
+
+            paymentTransactionService.confirmCancel(ORDER_ID, cancelledAt, 8_000L);
+
+            TicketMailEvent event = captureMailEvent();
+            assertThat(event.amount()).isEqualTo(8_000L);
+            assertThat(event.ticketCount()).isEqualTo(3L);
+            assertThat(event.originalAmount()).isEqualTo(25_000L);
+            assertThat(event.paidAmount()).isEqualTo(10_000L); // 취소 전 실제 결제액
+            assertThat(event.occurredAt()).isEqualTo(cancelledAt);
+            assertThat(event.reservationNumber()).isEqualTo(PAYMENT_KEY);
+        }
+
+        @Test
+        @DisplayName("할인명은 구매 로그의 할인 스냅샷을 로그 순서대로 이어 담는다")
+        void discountName_joinedFromPurchaseLogs() {
+            ReflectionTestUtils.setField(order, "ticketOrderStatus", TicketOrderStatus.SUCCESS);
+            List<TicketPurChaseLog> logs = purchaseLogs();
+            logs.get(0).recordDiscount(discount("학생", DiscountType.PERCENT, "5"), 1_000L);
+            logs.get(1).recordDiscount(discount("조기 예매", DiscountType.FIXED, "500"), 500L);
+            prepareMailDetail(logs);
+
+            paymentTransactionService.confirmCancel(ORDER_ID, LocalDateTime.now(), 8_000L);
+
+            assertThat(captureMailEvent().discountName()).isEqualTo("학생, 조기 예매");
+        }
+
+        @Test
+        @DisplayName("할인 없는 주문의 메일 — 할인명은 null이다")
+        void discountName_withoutDiscount_null() {
+            ReflectionTestUtils.setField(order, "ticketOrderStatus", TicketOrderStatus.SUCCESS);
+            prepareMailDetail(purchaseLogs());
+
+            paymentTransactionService.confirmCancel(ORDER_ID, LocalDateTime.now(), 8_000L);
+
+            assertThat(captureMailEvent().discountName()).isNull();
+        }
+
+        private Discount discount(String name, DiscountType type, String value) {
+            return Discount.builder().discountName(name).discountType(type).discountValue(value).build();
         }
 
         @Test

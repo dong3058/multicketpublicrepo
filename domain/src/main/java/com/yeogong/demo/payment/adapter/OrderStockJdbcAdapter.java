@@ -53,12 +53,12 @@ public class OrderStockJdbcAdapter implements OrderStockPort {
             ), new_order AS (
                 INSERT INTO orders (member_id, payment_key, payment_method, performance_id, ticket_date_id, enable_date,
                                     paid_amount, cancel_amount, applied_discount_type, applied_discount_value,
-                                    applied_discount_name, discount_amount, ticket_order_status, paid_at, cancel_at,
+                                    discount_amount, ticket_order_status, paid_at, cancel_at,
                                     ticket_received, buyer_name, buyer_birth_date, buyer_email, buyer_phone_number,
                                     reservation_channel, create_date, update_date)
                 SELECT ?, ?, ?, ?, stock.id, ?,
                        ?, ?, ?, ?,
-                       ?, ?, ?, ?, ?,
+                       ?, ?, ?, ?,
                        ?, ?, ?, ?, ?,
                        ?, ?, ?
                   FROM stock
@@ -68,18 +68,24 @@ public class OrderStockJdbcAdapter implements OrderStockPort {
                 SELECT order_id, ?, ?, ?, CAST(? AS json)
                   FROM new_order
             ), purchase_log AS (
-                INSERT INTO ticket_pur_chase_log (order_order_id, unit_price, ticket_type, count, original_count)
-                SELECT new_order.order_id, item.unit_price, item.ticket_type, item.cnt, item.cnt
+                INSERT INTO ticket_pur_chase_log (order_order_id, unit_price, ticket_type, count, original_count,
+                                                  applied_discount_type, applied_discount_value, applied_discount_name,
+                                                  discount_amount)
+                SELECT new_order.order_id, item.unit_price, item.ticket_type, item.cnt, item.cnt,
+                       item.discount_type, item.discount_value, item.discount_name, item.discount_amount
                   FROM new_order,
-                       unnest(CAST(? AS varchar[]), CAST(? AS bigint[]), CAST(? AS bigint[]))
-                           AS item(ticket_type, unit_price, cnt)
+                       unnest(CAST(? AS varchar[]), CAST(? AS bigint[]), CAST(? AS bigint[]),
+                              CAST(? AS varchar[]), CAST(? AS varchar[]), CAST(? AS varchar[]), CAST(? AS bigint[]))
+                           AS item(ticket_type, unit_price, cnt, discount_type, discount_value, discount_name,
+                                   discount_amount)
             )
             SELECT order_id FROM new_order
             """;
 
     /**
      * claimed가 0행(다른 경로가 먼저 상태를 바꿈)이면 나머지가 모두 0행이 된다. restore는 문장 시작 시점의 구매 로그를 읽어
-     * zeroed가 0으로 바꾸기 전 수량을 합산한다. 재고 복원 조건은 기존 TicketDateRepository.increaseAmountLeft와 같다.
+     * zeroed가 0으로 바꾸기 전 수량을 합산한다. 재고 복원 상한은 공연의 활성 시즌이 아니라 회차가 속한
+     * 시즌의 좌석 수다 — 시즌마다 좌석 수가 다를 수 있다(TicketDateRepository.increaseAmountLeft와 같은 조건).
      */
     private static final String RELEASE_ORDER = """
             WITH claimed AS (
@@ -102,7 +108,7 @@ public class OrderStockJdbcAdapter implements OrderStockPort {
                  WHERE td.id = claimed.ticket_date_id
                    AND restore.qty > 0
                    AND td.amount_left + restore.qty
-                       <= (SELECT p.ticket_amount FROM performance p WHERE p.id = td.performance_id)
+                       <= (SELECT s.amount FROM performance_season s WHERE s.id = td.season_id)
              RETURNING td.id
             ), outbox AS (
                 INSERT INTO outbox_event (event_id, event_type, payload, occurred_at, create_date, update_date)
@@ -142,7 +148,6 @@ public class OrderStockJdbcAdapter implements OrderStockPort {
             setLong(ps, i++, order.getCancelAmount());
             ps.setString(i++, name(order.getAppliedDiscountType()));
             ps.setString(i++, order.getAppliedDiscountValue());
-            ps.setString(i++, order.getAppliedDiscountName());
             setLong(ps, i++, order.getDiscountAmount());
             ps.setString(i++, name(order.getTicketOrderStatus()));
             setTimestamp(ps, i++, order.getPaidAt());
@@ -161,9 +166,13 @@ public class OrderStockJdbcAdapter implements OrderStockPort {
             ps.setString(i++, name(snapshot.getRegion()));
             ps.setString(i++, STRING_LIST.convertToDatabaseColumn(snapshot.getGenres()));
             // purchase_log
-            ps.setArray(i++, array(con, "varchar", logs.stream().map(l -> name(l.getTicketType())).toArray()));
+            ps.setArray(i++, array(con, "varchar", logs.stream().map(TicketPurChaseLog::getTicketType).toArray()));
             ps.setArray(i++, array(con, "bigint", logs.stream().map(TicketPurChaseLog::getUnitPrice).toArray()));
-            ps.setArray(i, array(con, "bigint", logs.stream().map(TicketPurChaseLog::getCount).toArray()));
+            ps.setArray(i++, array(con, "bigint", logs.stream().map(TicketPurChaseLog::getCount).toArray()));
+            ps.setArray(i++, array(con, "varchar", logs.stream().map(l -> name(l.getAppliedDiscountType())).toArray()));
+            ps.setArray(i++, array(con, "varchar", logs.stream().map(TicketPurChaseLog::getAppliedDiscountValue).toArray()));
+            ps.setArray(i++, array(con, "varchar", logs.stream().map(TicketPurChaseLog::getAppliedDiscountName).toArray()));
+            ps.setArray(i, array(con, "bigint", logs.stream().map(TicketPurChaseLog::getDiscountAmount).toArray()));
             return ps;
         }, (rs, rowNum) -> rs.getLong("order_id"));
         return ids.stream().findFirst();

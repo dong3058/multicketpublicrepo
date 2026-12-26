@@ -8,13 +8,15 @@ import org.springframework.stereotype.Component;
 import org.thymeleaf.context.Context;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 
-// 메일 양식은 확정 전이라 임시 템플릿(mail/ticket-payment-success)을 쓴다.
 @Component
 public class TicketPaymentSuccessMailSend extends AbstractMailSend {
 
+    private final TicketMailTemplateSupport templateSupport;
+
     public TicketPaymentSuccessMailSend(JavaMailSender javaMailSender, SpringTemplateEngine templateEngine,
-                                        TaskExecutor asyncSendThread) {
+                                        TaskExecutor asyncSendThread, TicketMailTemplateSupport templateSupport) {
         super(javaMailSender, templateEngine, asyncSendThread);
+        this.templateSupport = templateSupport;
     }
 
     @Override
@@ -24,16 +26,19 @@ public class TicketPaymentSuccessMailSend extends AbstractMailSend {
 
     @Override
     protected String makeSubject() {
-        return "공연 예매 완료 안내";
+        return "[멀티켓] 예매가 확정되었습니다";
+    }
+
+    @Override
+    protected String makeSubject(Object data) {
+        return "[멀티켓] " + templateSupport.subjectTitle((TicketMailData) data) + " 예매가 확정되었습니다";
     }
 
     @Override
     protected String makeBody(String email, Object data) {
         TicketMailData mailData = (TicketMailData) data;
-        Context context = new Context();
-        context.setVariable("nickName", mailData.nickName());
-        context.setVariable("performanceTitle", mailData.performanceTitle());
-        context.setVariable("showDateTime", mailData.showDateTime());
+        Context context = templateSupport.baseContext(mailData);
+        context.setVariable("paymentMethod", mailData.paymentMethod());
         context.setVariable("amount", mailData.amount());
         return templateEngine.process("mail/ticket-payment-success", context);
     }
