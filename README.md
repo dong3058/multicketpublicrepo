@@ -91,7 +91,8 @@ Service (@Transactional)
 - **상태 관리**: 주문·회원·문의 상태를 Spring Statemachine 기반 FSM으로 관리
 - **개인정보 보호**: `AttributeConverter` 기반 AES-256 컬럼 암호화, HMAC-SHA256 해시 인덱스로 암호화된 값 검색
 - **배치**: 장르별 파티셔닝을 적용한 KOPIS 수집 배치, 파티셔닝 기반 정산 배치
-- **성능**: k6 단계별 부하 테스트(비회원 조회 → 회원 조회 → 구매)로 병목 API 탐지 후 쿼리·커넥션 풀 튜닝
+- **성능**: k6 단계별 부하 테스트(비회원 조회 → 회원 조회 → 구매)로 병목 API 탐지 후 쿼리·커넥션 풀 튜닝, 비로그인 조회 처리 한계를 초당 약 35건 → 약 272건(약 7.8배)으로 개선
+- **성능 루프**(`k6/perf-loop/`): dev 배포 완료 웹훅을 받으면 에이전트가 k6 부하·요청당 SQL 수 테스트로 기준선과 비교하고, 실패하면 원인을 분석해 수정 PR을 자동으로 올림(최대 3회 재시도) — `ci-loop/`(CI 테스트 실패), `sentry-loop/`(런타임 에러)와 같은 구조
 - **데이터 모델**: Postgres 실측(EXPLAIN ANALYZE)으로 이득이 없는 비정규화 컬럼은 제거하고, 조회 성능에 실제로 영향이 큰 비정규화만 남김(둘 다 근거는 측정값)
 - **장애 대응**: Resilience4j 서킷 브레이커, Prometheus·Grafana 알림 → Slack 연동, Sentry 에러 추적
 
@@ -103,9 +104,10 @@ Service (@Transactional)
 .
 ├── common/ domain/ infra/ app/   # 멀티 모듈 소스
 ├── docs/                         # 기능별 설계·흐름 문서
-├── k6/                           # 부하 테스트 시나리오
+├── k6/                           # 부하 테스트 시나리오, k6/perf-loop/는 성능 루프(아래)
 ├── grafana/  prometheus.yml      # 모니터링 설정
 ├── ci-loop/  sentry-loop/        # CI 실패·Sentry 에러 웹훅 → 에이전트 자동 수정 실험
+│                                   (k6/perf-loop/와 같은 구조 — 배포 완료 웹훅 → 성능 검증 → 자동 수정 PR)
 ├── .github/workflows/            # 테스트·dev 배포·운영 배포·DB 백업
 ├── docker-compose.yml
 └── Dockerfile
