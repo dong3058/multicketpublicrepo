@@ -1,6 +1,7 @@
 package com.yeogong.demo.payment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import com.yeogong.demo.ticket.port.TicketPurchaseLogPort;
@@ -122,6 +123,23 @@ class PaymentTransactionServiceCancelTest {
             assertThatCode(() ->
                     paymentTransactionService.validateForCancel(ORDER_ID, MEMBER_ID, 8_000L))
                     .doesNotThrowAnyException();
+        }
+
+        @ParameterizedTest(name = "관람일 {0}일 전 — {1}원 통과, 1원 적은 금액 거부")
+        @CsvSource({"8, 9001", "5, 8001", "2, 7001"})
+        @DisplayName("결제액 10,001원처럼 나누어떨어지지 않으면 올림한 금액만 통과하고 내림한 금액은 거부한다")
+        void indivisibleAmount_acceptsOnlyRoundedUp(int daysLeft, long roundedUp) {
+            ReflectionTestUtils.setField(order, "paidAmount", 10_001L);
+            ReflectionTestUtils.setField(order, "enableDate", LocalDateTime.now().plusDays(daysLeft));
+
+            assertThatCode(() ->
+                    paymentTransactionService.validateForCancel(ORDER_ID, MEMBER_ID, roundedUp))
+                    .doesNotThrowAnyException();
+
+            assertThatThrownBy(() ->
+                    paymentTransactionService.validateForCancel(ORDER_ID, MEMBER_ID, roundedUp - 1))
+                    .isInstanceOf(TicketException.class)
+                    .hasMessageContaining("취소 금액과 결제 금액이 일치하지않습니다");
         }
     }
 

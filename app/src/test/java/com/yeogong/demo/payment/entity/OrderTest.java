@@ -6,6 +6,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -148,6 +149,76 @@ class OrderTest {
 
             assertThat(order.getCancelAmount()).isZero();
             assertThat(order.getPaidAmount()).isEqualTo(10_000L);
+        }
+    }
+
+    @Nested
+    @DisplayName("환불액의 원 미만은 올림한다")
+    class RefundRoundsUp {
+
+        private static final LocalDateTime AS_OF = LocalDateTime.of(2026, 6, 1, 12, 0);
+
+        private Order orderWithDaysLeft(long paidAmount, int daysUntilPerformance) {
+            return buildOrder(paidAmount, AS_OF.minusDays(30), AS_OF.plusDays(daysUntilPerformance));
+        }
+
+        @ParameterizedTest(name = "결제액 {0}원, 관람일 {1}일 전 → {2}원")
+        @CsvSource({
+                "10001, 8, 9001", // 9,000.9
+                "10009, 8, 9009", // 9,008.1 — 반올림이면 9,008
+                "10001, 5, 8001", // 8,000.8
+                "10004, 5, 8004", // 8,003.2 — 반올림이면 8,003
+                "10001, 2, 7001", // 7,000.7
+                "10003, 2, 7003"  // 7,002.1 — 반올림이면 7,002
+        })
+        @DisplayName("90·80·70% 구간에서 나누어떨어지지 않으면 올림한다")
+        void indivisibleAmount_roundsUp(long paidAmount, int daysLeft, long expectedRefund) {
+            assertThat(orderWithDaysLeft(paidAmount, daysLeft).calculateRefundAmount(AS_OF))
+                    .isEqualTo(expectedRefund);
+        }
+
+        @ParameterizedTest(name = "결제액 {0}원, 관람일 {1}일 전 → {2}원")
+        @CsvSource({
+                "10010, 8, 9009",
+                "10010, 5, 8008",
+                "10010, 2, 7007",
+                "0, 8, 0",
+                "0, 5, 0",
+                "0, 2, 0"
+        })
+        @DisplayName("나누어떨어지는 금액과 0원은 1원도 더해지지 않는다")
+        void divisibleOrZeroAmount_unchanged(long paidAmount, int daysLeft, long expectedRefund) {
+            assertThat(orderWithDaysLeft(paidAmount, daysLeft).calculateRefundAmount(AS_OF))
+                    .isEqualTo(expectedRefund);
+        }
+
+        @Test
+        @DisplayName("100% 구간과 유예시간 전액 환불은 결제액 그대로다")
+        void fullRefund_equalsPaidAmount() {
+            Order fullTier = orderWithDaysLeft(10_001L, 10);
+            Order gracePeriod = buildOrder(10_001L, AS_OF.minusHours(1), AS_OF.plusDays(5));
+
+            assertThat(fullTier.calculateRefundAmount(AS_OF)).isEqualTo(10_001L);
+            assertThat(gracePeriod.calculateRefundAmount(AS_OF)).isEqualTo(10_001L);
+        }
+
+        @Test
+        @DisplayName("공연 시작 이후(0%)에는 올림으로 1원이 생기지 않는다")
+        void afterPerformanceStarted_staysZero() {
+            Order order = buildOrder(10_001L, AS_OF.minusDays(30), AS_OF.minusHours(1));
+
+            assertThat(order.calculateRefundAmount(AS_OF)).isZero();
+        }
+
+        @Test
+        @DisplayName("결제액이 1원이어도 환불액이 결제액을 넘지 않아 취소 후 결제액이 음수가 되지 않는다")
+        void smallestAmount_neverExceedsPaidAmount() {
+            Order order = orderWithDaysLeft(1L, 2);
+
+            order.cancelOrder(AS_OF, order.calculateRefundAmount(AS_OF));
+
+            assertThat(order.getCancelAmount()).isEqualTo(1L);
+            assertThat(order.getPaidAmount()).isZero();
         }
     }
 
@@ -427,6 +498,25 @@ class OrderTest {
             Order order = buildDiscountedOrder(3_000L, 5_000L, DiscountType.PERCENT, "20");
 
             assertThat(order.estimateDiscountAmount()).isEqualTo(2_000L);
+        }
+
+        @ParameterizedTest(name = "결제액 {0}원, {1}% 할인 → 할인액 {2}원")
+        @CsvSource({
+                "10001, 30, 4287", // 원가 14,287.14 → 14,288 (반올림이면 14,287이라 재적용 시 10,000원이 된다)
+                "9001, 10, 1001",  // 원가 10,001.11 → 10,002
+                "3334, 33, 1643",  // 원가 4,976.12 → 4,977
+                "10000, 30, 4286", // 원가 14,285.71 → 14,286
+                "1, 10, 1"         // 원가 1.11 → 2
+        })
+        @DisplayName("PERCENT 할인 — 나누어떨어지지 않으면 원가를 올림해, 할인을 다시 적용(원 미만 내림)하면 원래 결제액이 나온다")
+        void percentDiscount_indivisible_roundTripsToPaidAmount(long paidAmount, long percent, long expectedDiscount) {
+            Order order = buildDiscountedOrder(paidAmount, 0L, DiscountType.PERCENT, String.valueOf(percent));
+
+            long discountAmount = order.estimateDiscountAmount();
+
+            assertThat(discountAmount).isEqualTo(expectedDiscount);
+            long estimatedOriginalAmount = paidAmount + discountAmount;
+            assertThat(estimatedOriginalAmount * (100 - percent) / 100).isEqualTo(paidAmount);
         }
 
         @Test

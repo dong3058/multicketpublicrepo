@@ -19,7 +19,7 @@ import lombok.NoArgsConstructor;
 public class AdminOrderRefundRequest {
 
     @NotNull
-    @Schema(description = "환불 금액 — 관람일까지 남은 일수 기준 환불 정책으로 계산된 예상 환불액과 " +
+    @Schema(description = "환불 금액 — 관람일까지 남은 일수 기준 환불 정책으로 계산된 예상 환불액(원 미만 올림)과 " +
             "일치해야 합니다(일반 회원 취소와 동일한 정책 검증을 거칩니다).")
     private Long amount;
 

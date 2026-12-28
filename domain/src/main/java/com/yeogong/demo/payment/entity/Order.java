@@ -198,7 +198,8 @@ public class Order extends BaseTime {
         if (isEarlyCancelWithinGracePeriod(asOf)) {
             return this.paidAmount;
         }
-        return this.paidAmount * refundRatePercent(asOf) / 100;
+        // 원 미만은 올림 — 버리면 그만큼 고객이 덜 돌려받는다. 비율이 100% 이하라 올려도 결제액을 넘지 않는다.
+        return Math.ceilDiv(this.paidAmount * refundRatePercent(asOf), 100L);
     }
 
     /** 예매 후 유예시간 이내 + 관람일 최소 일수 이상 전까지의 취소 — 두 조건을 모두 만족하면 전액 환불
@@ -274,7 +275,8 @@ public class Order extends BaseTime {
                     // 100% 할인은 결제확정금액도 0이라 원가를 역산할 기준값 자체가 없다 — 추정 불가.
                     yield 0L;
                 }
-                long estimatedOriginalAmount = Math.round(originalPaidAmount * 100.0 / (100 - value));
+                // 구매 시 결제액을 원 미만 내림하므로(TicketDiscountPolicy) 역산은 올림이어야 그 결제액이 나오는 원가가 된다.
+                long estimatedOriginalAmount = Math.ceilDiv(originalPaidAmount * 100, 100 - value);
                 yield estimatedOriginalAmount - originalPaidAmount;
             }
         };

@@ -208,7 +208,7 @@ orderStatusLock.executeWithLock(orderId, ...)   대기 30초(§8)
 
 ---
 
-## 2-1. 취소 예상 금액 조회 (`GET /order/ticket/{paymentId}/cancelable`)
+## 2-1. 취소 예상 금액 조회 (`GET /order/ticket/{paymentId}/cancel-amount`)
 
 ```
 PaymentService.previewCancelAmount(paymentId)
@@ -302,7 +302,7 @@ PATCH /admin/order/{orderId}/refund  (SUCCESS → CANCEL)
 
 **관련 컴포넌트**
 - `PaymentTransactionService.validateForCancel` — 취소 시점에 정책 금액을 재계산해 요청 금액과 비교(캐시 미사용, §2-1과 다른 경로)
-- 목록/상세 조회의 "할인금"은 `Order.estimateDiscountAmount()`가 `appliedDiscountType`/`Value`로 원가를 역산한 추정치(원가 컬럼 자체가 없음, PERCENT는 `결제확정금액×100/(100−할인율)`로 역산)
+- 목록/상세 조회의 "할인금"은 `Order.estimateDiscountAmount()`가 `appliedDiscountType`/`Value`로 원가를 역산한 추정치(원가 컬럼 자체가 없음, PERCENT는 `결제확정금액×100/(100−할인율)`를 원 미만 올림(`Math.ceilDiv`)으로 역산 — 구매 시 내림한 결제액(§1-a)이 그대로 나오게 하려면 역산은 반대로 올림이어야 함)
 
 ---
 
@@ -581,6 +581,8 @@ PaymentTransactionService 전이 메서드
 | 6~3일 | 80% |
 | 2~1일 | 70% |
 | 당일 | 취소 불가(`assertCancellableAt`) |
+
+결제액×비율/100이 나누어떨어지지 않으면 원 미만 올림(`Math.ceilDiv`) — 비율 100% 이하라 올려도 결제액을 넘지 않는다.
 
 **예외**: 예매 후 24시간 이내 + 관람일 3일 전까지 취소는 비율과 무관하게 전액 환불(`RefundPolicy.GRACE_PERIOD_*`). 날짜 비교는 시각이 아니라 `ChronoUnit.DAYS.between(날짜, 날짜)`(자정 기준) — 크리에이터 통계 D-Day 집계와 동일 관례.
 
